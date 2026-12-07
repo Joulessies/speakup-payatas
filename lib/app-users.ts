@@ -1,4 +1,4 @@
-import { getAllowedCredentials, type UserRole } from "@/lib/auth";
+import { getOptionalSystemPassword, getSystemUsernames, type UserRole } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { hashPassword } from "@/lib/password";
 
@@ -19,24 +19,35 @@ function normalizeEmail(value: string) {
 }
 
 export async function ensureSystemAccountsInDb(): Promise<{ adminEmail: string; staffEmail: string }> {
-    const supabase = getSupabaseAdmin();
-    const credentials = getAllowedCredentials();
-    const adminEmail = normalizeEmail(`${credentials.admin.username}@speakup.local`);
-    const staffEmail = normalizeEmail(`${credentials.staff.username}@speakup.local`);
-    const [adminHash, staffHash] = await Promise.all([
-        hashPassword(credentials.admin.password),
-        hashPassword(credentials.staff.password),
-    ]);
+    const usernames = getSystemUsernames();
+    const adminEmail = normalizeEmail(`${usernames.admin}@speakup.local`);
+    const staffEmail = normalizeEmail(`${usernames.staff}@speakup.local`);
+    const adminPassword = getOptionalSystemPassword("admin");
+    const staffPassword = getOptionalSystemPassword("staff");
+    const rows: Array<{ email: string; password_hash: string; role: UserRole; updated_at: string }> = [];
     const now = new Date().toISOString();
-    const { error } = await supabase.from("app_users").upsert(
-        [
-            { email: adminEmail, password_hash: adminHash, role: "admin", updated_at: now },
-            { email: staffEmail, password_hash: staffHash, role: "staff", updated_at: now },
-        ],
-        { onConflict: "email" },
-    );
-    if (error)
-        throw new Error(error.message);
+    if (adminPassword) {
+        rows.push({
+            email: adminEmail,
+            password_hash: await hashPassword(adminPassword),
+            role: "admin",
+            updated_at: now,
+        });
+    }
+    if (staffPassword) {
+        rows.push({
+            email: staffEmail,
+            password_hash: await hashPassword(staffPassword),
+            role: "staff",
+            updated_at: now,
+        });
+    }
+    if (rows.length > 0) {
+        const supabase = getSupabaseAdmin();
+        const { error } = await supabase.from("app_users").upsert(rows, { onConflict: "email" });
+        if (error)
+            throw new Error(error.message);
+    }
     return { adminEmail, staffEmail };
 }
 
@@ -189,10 +200,10 @@ export function appUserRowToAdminPayload(row: AppUserRow) {
 }
 
 function reservedSystemEmails(): { adminEmail: string; staffEmail: string } {
-    const credentials = getAllowedCredentials();
+    const usernames = getSystemUsernames();
     return {
-        adminEmail: normalizeEmail(`${credentials.admin.username}@speakup.local`),
-        staffEmail: normalizeEmail(`${credentials.staff.username}@speakup.local`),
+        adminEmail: normalizeEmail(`${usernames.admin}@speakup.local`),
+        staffEmail: normalizeEmail(`${usernames.staff}@speakup.local`),
     };
 }
 

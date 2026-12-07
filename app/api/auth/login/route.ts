@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import { AUTH_COOKIE_NAME, getAllowedCredentials, signAuthPayload, type UserRole } from "@/lib/auth";
+import {
+    AUTH_COOKIE_NAME,
+    getOptionalSystemPassword,
+    getSystemUsernames,
+    signAuthPayload,
+    type UserRole,
+} from "@/lib/auth";
 import {
     ensureSystemAccountsInDb,
     getUserByEmail,
@@ -245,9 +251,10 @@ export async function POST(request: Request) {
             });
             return res;
         }
-        const credentials = getAllowedCredentials()[role];
+        const usernames = getSystemUsernames();
+        const configuredPassword = role === "admin" || role === "staff" ? getOptionalSystemPassword(role) : null;
         const userPasses = role === "admin" || role === "staff"
-            ? username === credentials.username && password === credentials.password
+            ? Boolean(configuredPassword) && username === usernames[role] && password === configuredPassword
             : username.length > 0;
         if (!userPasses) {
             return NextResponse.json({

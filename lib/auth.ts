@@ -24,6 +24,10 @@ export function getAuthSecret(): string {
     if (secret) {
         return secret;
     }
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    if (serviceRoleKey) {
+        return `speakup-auth-v1:${serviceRoleKey}`;
+    }
     if (isProduction()) {
         throw new Error("Missing BETTER_AUTH_SECRET or AUTH_SECRET environment variable in production.");
     }
@@ -52,10 +56,10 @@ export async function verifyAuthToken(token: string | undefined | null) {
     const signature = token.slice(dot + 1);
     if (!encoded || !signature)
         return null;
-    const expected = await digestHex(`${getAuthSecret()}.${encoded}`);
-    if (expected !== signature)
-        return null;
     try {
+        const expected = await digestHex(`${getAuthSecret()}.${encoded}`);
+        if (expected !== signature)
+            return null;
         const payload = JSON.parse(decodeURIComponent(encoded)) as AuthPayload;
         if (!payload?.role || !payload?.username || !payload?.exp)
             return null;
@@ -80,10 +84,10 @@ export async function verifyScopedToken<T extends object>(scope: string, token: 
     if (dot <= 0)
         return null;
     const encoded = token.slice(0, dot);
-    const expected = await digestHex(`${getAuthSecret()}:${scope}.${encoded}`);
-    if (expected !== token.slice(dot + 1))
-        return null;
     try {
+        const expected = await digestHex(`${getAuthSecret()}:${scope}.${encoded}`);
+        if (expected !== token.slice(dot + 1))
+            return null;
         const value = JSON.parse(decodeURIComponent(encoded)) as T & { exp?: unknown };
         return typeof value.exp === "number" && Date.now() <= value.exp ? value : null;
     }
@@ -91,6 +95,26 @@ export async function verifyScopedToken<T extends object>(scope: string, token: 
         return null;
     }
 }
+export function getSystemUsernames() {
+    return {
+        admin: process.env.ADMIN_USERNAME?.trim() || "admin",
+        staff: process.env.STAFF_USERNAME?.trim() || "staff",
+        user: process.env.USER_USERNAME?.trim() || "user",
+    };
+}
+
+export function getOptionalSystemPassword(role: "admin" | "staff"): string | null {
+    const envKey = role === "admin" ? "ADMIN_PASSWORD" : "STAFF_PASSWORD";
+    const value = process.env[envKey]?.trim();
+    if (value) {
+        return value;
+    }
+    if (isProduction()) {
+        return null;
+    }
+    return DEV_FALLBACK_PASSWORDS[role];
+}
+
 function resolveCredentialPassword(envKey: "ADMIN_PASSWORD" | "STAFF_PASSWORD", devFallback: string): string {
     const value = process.env[envKey]?.trim();
     if (value) {
@@ -103,18 +127,19 @@ function resolveCredentialPassword(envKey: "ADMIN_PASSWORD" | "STAFF_PASSWORD", 
 }
 
 export function getAllowedCredentials() {
+    const usernames = getSystemUsernames();
     const userPassword = process.env.USER_PASSWORD?.trim();
     return {
         admin: {
-            username: process.env.ADMIN_USERNAME?.trim() || "admin",
+            username: usernames.admin,
             password: resolveCredentialPassword("ADMIN_PASSWORD", DEV_FALLBACK_PASSWORDS.admin),
         },
         staff: {
-            username: process.env.STAFF_USERNAME?.trim() || "staff",
+            username: usernames.staff,
             password: resolveCredentialPassword("STAFF_PASSWORD", DEV_FALLBACK_PASSWORDS.staff),
         },
         user: {
-            username: process.env.USER_USERNAME?.trim() || "user",
+            username: usernames.user,
             password: userPassword || (isProduction() ? "" : DEV_FALLBACK_PASSWORDS.user),
         },
     };

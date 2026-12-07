@@ -37,7 +37,14 @@ export async function proxy(request: NextRequest) {
 
     const hasBetterAuthSession = Boolean(getSessionCookie(request));
     const legacyToken = request.cookies.get(AUTH_COOKIE_NAME)?.value;
-    const legacySession = legacyToken ? await verifyAuthToken(legacyToken) : null;
+    let legacySession = null;
+    if (legacyToken) {
+        try {
+            legacySession = await verifyAuthToken(legacyToken);
+        } catch {
+            legacySession = null;
+        }
+    }
 
     const isAuthenticated = hasBetterAuthSession || Boolean(legacySession);
 
