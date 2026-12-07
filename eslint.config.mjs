@@ -12,6 +12,24 @@ const eslintConfig = defineConfig([
             "react-hooks/static-components": "warn",
         },
     },
+    {
+        ignores: ["lib/api-session.ts", "proxy.ts"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            group: ["@/lib/auth", "**/lib/auth", "./auth", "../auth"],
+                            importNames: ["verifyAuthToken"],
+                            message:
+                                "Do not call verifyAuthToken directly; use getSessionFromCookies(), requireStaffSession(), or requireAdminSession() from '@/lib/api-session' so Better Auth and legacy sessions stay consistent.",
+                        },
+                    ],
+                },
+            ],
+        },
+    },
     globalIgnores([
         ".next/**",
         "out/**",

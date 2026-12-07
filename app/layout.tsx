@@ -9,8 +9,8 @@ import SidebarNav from "@/components/sidebar-nav";
 import BottomNav from "@/components/bottom-nav";
 import { PostHogProvider } from "@/components/posthog-provider";
 import { Toaster } from "sonner";
-import { cookies } from "next/headers";
-import { AUTH_COOKIE_NAME, verifyAuthToken, type UserRole } from "@/lib/auth";
+import { getSessionFromCookies } from "@/lib/api-session";
+import type { UserRole } from "@/lib/auth";
 
 const inter = Inter({
     subsets: ["latin"],
@@ -31,18 +31,14 @@ export const metadata: Metadata = {
     },
 };
 
-// Determine if role should use sidebar (all roles now use sidebar for consistency)
 function shouldUseSidebar(role: UserRole | null): boolean {
-    // All authenticated roles use sidebar navigation
     return role === "admin" || role === "staff" || role === "user";
 }
 
 export default async function RootLayout({ children }: Readonly<{
     children: React.ReactNode;
 }>) {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-    const session = await verifyAuthToken(token);
+    const session = await getSessionFromCookies();
     const isLoggedIn = Boolean(session);
     const role = session?.role || null;
     const useSidebar = shouldUseSidebar(role);
