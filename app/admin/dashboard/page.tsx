@@ -17,7 +17,7 @@ import {
 import { useTheme } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
-import { CATEGORY_LABELS } from "@/types";
+import { CATEGORY_LABELS, type Report } from "@/types";
 import PredictiveAnalytics from "@/components/predictive-analytics";
 
 interface AdminStats {
@@ -51,33 +51,37 @@ export default function AdminDashboard() {
   const loadDashboardData = async () => {
     setLoading(true);
     try {
-      // Fetch reports
       const reportsRes = await fetch("/api/reports?limit=500");
       const reportsData = await reportsRes.json();
-      const reports = reportsData.reports || [];
+      const reports: Report[] = reportsData.reports || [];
 
-      // Fetch users
       const usersRes = await fetch("/api/users");
       const usersData = await usersRes.json();
       const users = usersData.users || [];
 
-      // Calculate stats
       const stats: AdminStats = {
         totalReports: reports.length,
         totalUsers: users.length,
-        activeHotspots: 0, // Will be updated from clusters API
+        activeHotspots: 0,
         unreviewedCount: reports.filter(
-          (r: any) => r.verification_status === "unreviewed",
+          (r) => r.verification_status === "unreviewed",
         ).length,
-        spamCount: reports.filter((r: any) => r.verification_status === "spam")
+        spamCount: reports.filter((r) => r.verification_status === "spam")
           .length,
-        resolvedCount: reports.filter((r: any) => r.status === "resolved")
+        resolvedCount: reports.filter((r) => r.status === "resolved")
           .length,
         byCategory: {},
-        recentReports: reports.slice(0, 5),
+        recentReports: reports.slice(0, 5).map((r) => ({
+          id: r.id ?? "",
+          category: r.category,
+          status: r.status ?? "pending",
+          verification_status: r.verification_status ?? "unreviewed",
+          created_at: r.created_at ?? "",
+          description: r.description,
+        })),
       };
 
-      reports.forEach((r: any) => {
+      reports.forEach((r) => {
         const cat = r.category || "other";
         stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
       });

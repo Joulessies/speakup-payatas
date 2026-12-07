@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Loader2, BarChart3, TrendingUp, MapPin, Download, Calendar, ArrowLeft, ArrowRight } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
 import { Badge } from "@/components/ui/badge";
-import { BARANGAY_AREA_LABELS, CATEGORY_LABELS, type BarangayArea } from "@/types";
+import { BARANGAY_AREA_LABELS, CATEGORY_LABELS, type BarangayArea, type Report } from "@/types";
 import { getAreaFromCoordinates } from "@/lib/payatas-boundary";
 
 function reportArea(r: { latitude?: number; longitude?: number; location_known?: boolean; intake_area?: BarangayArea | null }): string {
@@ -22,7 +22,7 @@ interface MonthlyData {
     byStatus: Record<string, number>;
     topIssues: { category: string; count: number }[];
     mostAffectedAreas: { area: string; count: number }[];
-    rawReports: any[];
+    rawReports: Report[];
 }
 
 export default function StaffMonthlySummary() {
@@ -47,9 +47,8 @@ export default function StaffMonthlySummary() {
 
             const res = await fetch(`/api/reports?start_date=${startDate}&end_date=${endDate}&limit=1000`);
             const result = await res.json();
-            const reports = result.reports || [];
+            const reports: Report[] = result.reports || [];
 
-            // Process data
             const monthData: MonthlyData = {
                 month: currentMonth.toLocaleDateString("en-PH", { year: "numeric", month: "long" }),
                 total: reports.length,
@@ -61,12 +60,10 @@ export default function StaffMonthlySummary() {
                 rawReports: reports,
             };
 
-            reports.forEach((r: any) => {
-                // Category
+            reports.forEach((r) => {
                 const cat = r.category || "other";
                 monthData.byCategory[cat] = (monthData.byCategory[cat] || 0) + 1;
 
-                // Status
                 const status = r.status || "pending";
                 monthData.byStatus[status] = (monthData.byStatus[status] || 0) + 1;
 
@@ -98,12 +95,12 @@ export default function StaffMonthlySummary() {
         if (!data || !data.rawReports) return;
 
         const headers = ["ID", "Category", "Status", "Verification", "Created At", "Area", "Description", "Receipt ID"];
-        const rows = data.rawReports.map((r: any) => [
-            r.id,
+        const rows = data.rawReports.map((r) => [
+            r.id ?? "",
             r.category,
-            r.status,
-            r.verification_status,
-            new Date(r.created_at).toISOString(),
+            r.status ?? "",
+            r.verification_status ?? "",
+            r.created_at ? new Date(r.created_at).toISOString() : "",
             reportArea(r),
             r.description?.replace(/,/g, ";") || "",
             r.receipt_id || "",

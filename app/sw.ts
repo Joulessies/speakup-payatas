@@ -4,7 +4,7 @@ import { Serwist } from "serwist";
 export interface WorkerGlobalScope extends SerwistGlobalConfig {
     __SW_MANIFEST: (PrecacheEntry | string)[] | undefined;
 }
-declare const self: any;
+declare const self: ServiceWorkerGlobalScope & WorkerGlobalScope;
 const serwist = new Serwist({
     precacheEntries: self.__SW_MANIFEST,
     skipWaiting: true,

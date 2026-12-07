@@ -14,6 +14,12 @@ interface TrendPoint {
     categories: Record<string, number>;
 }
 
+interface ChartTooltipProps {
+    active?: boolean;
+    payload?: { value?: number }[];
+    label?: string;
+}
+
 const AdminMapInner = dynamic(() => import("@/components/admin-map-inner"), {
     ssr: false,
     loading: () => <div className="h-[350px] w-full flex items-center justify-center bg-zinc-950/20 border border-white/5 rounded-2xl animate-pulse text-xs text-white/30">Loading Hotspot Map...</div>,
@@ -32,7 +38,7 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
         formattedDate: new Date(d.date + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" })
     }));
 
-    const CustomTooltip = ({ active, payload, label }: any) => {
+    const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
         if (active && payload && payload.length) {
             return (
                 <div className={`p-2 rounded-lg shadow-lg border text-xs font-sans ${isDark ? "bg-[#0a0a0f] border-white/10 text-white" : "bg-white border-gray-200 text-gray-900"}`}>
@@ -126,7 +132,7 @@ export default function StaffDashboard() {
 
     // Map and analytics states
     const [clusters, setClusters] = useState<ClusterData[]>([]);
-    const [heatPoints, setHeatPoints] = useState<any[]>([]);
+    const [heatPoints, setHeatPoints] = useState<[number, number, number][]>([]);
     const [noisePoints, setNoisePoints] = useState<{ latitude: number; longitude: number }[]>([]);
     const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
     const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);

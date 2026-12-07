@@ -10,6 +10,11 @@ function normalizeToInternationalPh(phoneLast10: string): string {
 
 let cachedDeviceId: string | null = null;
 
+interface TextbeeDevice {
+    _id?: string;
+    enabled?: boolean;
+}
+
 async function resolveDeviceId(apiKey: string): Promise<string> {
     if (process.env.TEXTBEE_DEVICE_ID?.trim()) {
         return process.env.TEXTBEE_DEVICE_ID.trim();
@@ -23,8 +28,8 @@ async function resolveDeviceId(apiKey: string): Promise<string> {
             headers: { "x-api-key": apiKey },
         });
         const json = await res.json();
-        const devices = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
-        const activeDevice = devices.find((d: any) => d.enabled !== false && d._id) || devices[0];
+        const devices: TextbeeDevice[] = Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+        const activeDevice = devices.find((d) => d.enabled !== false && d._id) || devices[0];
         if (activeDevice?._id) {
             cachedDeviceId = activeDevice._id;
             return activeDevice._id;
