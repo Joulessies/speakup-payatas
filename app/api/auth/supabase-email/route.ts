@@ -9,14 +9,10 @@ import {
     updateAppUserPhoneLast10ById,
 } from "@/lib/app-users";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 function normalizeEmail(value: string) {
     return value.trim().toLowerCase();
-}
-
-function parsePhoneLast10(raw: unknown): string | null {
-    const digits = String(raw ?? "").replace(/\D/g, "").slice(-10);
-    return /^\d{10}$/.test(digits) ? digits : null;
 }
 
 export async function POST(request: Request) {
@@ -24,7 +20,7 @@ export async function POST(request: Request) {
         const body = await request.json();
         const action = String(body?.action ?? "login").trim().toLowerCase();
         const accessToken = String(body?.accessToken ?? "").trim();
-        const phoneLast10 = parsePhoneLast10(body?.phoneLast10 ?? body?.phone);
+        const phoneLast10 = parsePhPhoneLast10(body?.phoneLast10 ?? body?.phone);
         if (!accessToken) {
             return NextResponse.json({ error: "Missing Supabase access token." }, { status: 400 });
         }

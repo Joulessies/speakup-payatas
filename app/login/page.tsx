@@ -13,6 +13,7 @@ import TermsAndConditions from "@/components/terms-and-conditions";
 import GoogleSignupDialog from "@/components/google-signup-dialog";
 import { getSupabaseBrowser } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/safe-next-path";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 import { validatePassword, getPasswordStrengthColor, getPasswordStrengthBg, type PasswordValidationResult } from "@/lib/password-validation";
 
 type AuthMode = "login" | "register";
@@ -134,8 +135,8 @@ export default function LoginPage({ searchParams }: { searchParams: Promise<Reco
     // Live re-validation: as the user types, clear the corresponding error flag so the red highlight goes away.
     useEffect(() => {
         if (!submitAttempted) return;
-        const normPhone = registerPhone.replace(/\D/g, "").slice(-10);
-        const normOtpPhone = emailOtpPhone.replace(/\D/g, "").slice(-10);
+        const normPhone = extractPhPhoneLast10(registerPhone);
+        const normOtpPhone = extractPhPhoneLast10(emailOtpPhone);
         setFieldErrors((prev) => {
             const next = { ...prev };
             if (next.email && isValidEmailOrPhone(email.trim())) delete next.email;
@@ -199,8 +200,8 @@ export default function LoginPage({ searchParams }: { searchParams: Promise<Reco
         url.searchParams.delete("google_signup");
         window.history.replaceState(null, "", url);
     }, []);
-    const normalizedRegisterPhone = registerPhone.replace(/\D/g, "").slice(-10);
-    const normalizedEmailOtpPhone = emailOtpPhone.replace(/\D/g, "").slice(-10);
+    const normalizedRegisterPhone = extractPhPhoneLast10(registerPhone);
+    const normalizedEmailOtpPhone = extractPhPhoneLast10(emailOtpPhone);
 
     const sendSmsOtp = async () => {
         setError(null);

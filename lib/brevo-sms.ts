@@ -1,3 +1,5 @@
+import { toPh63 } from "@/lib/phone";
+
 /** Sends one SMS through Brevo. Requires an API key that starts with xkeysib-. */
 
 function brevoApiKey() {
@@ -10,10 +12,7 @@ function senderName() {
 }
 
 export async function sendBrevoSms(phoneLast10: string, message: string) {
-    const digits = phoneLast10.replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(digits)) {
-        throw new Error("Enter a valid PH mobile number.");
-    }
+    const recipient = toPh63(phoneLast10);
     const text = message.trim();
     if (!text) {
         throw new Error("SMS message cannot be empty.");
@@ -39,7 +38,7 @@ export async function sendBrevoSms(phoneLast10: string, message: string) {
         },
         body: JSON.stringify({
             sender,
-            recipient: `63${digits}`,
+            recipient,
             content: text,
             type: "transactional",
             unicodeEnabled: false,

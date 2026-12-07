@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 
 function explainOtpDbError(message: string): string {
     const m = message.toLowerCase();
@@ -22,10 +23,6 @@ const MAX_ATTEMPTS = 5;
 
 function randomSixDigits() {
     return String(Math.floor(100000 + Math.random() * 900000));
-}
-
-function normalizePhoneLast10(phone: string) {
-    return phone.replace(/\D/g, "").slice(-10);
 }
 
 function normalizeCode(code: string | number) {
@@ -56,7 +53,7 @@ function cleanMemorySessions() {
 }
 
 export async function issueSmsOtp(phoneLast10: string): Promise<{ code: string } | { error: string }> {
-    const phone = normalizePhoneLast10(phoneLast10);
+    const phone = extractPhPhoneLast10(phoneLast10);
     if (!/^\d{10}$/.test(phone)) {
         return { error: "Invalid phone number." };
     }
@@ -124,7 +121,7 @@ export async function issueSmsOtp(phoneLast10: string): Promise<{ code: string }
 }
 
 export async function invalidateSmsOtp(phoneLast10: string): Promise<void> {
-    const phone = normalizePhoneLast10(phoneLast10);
+    const phone = extractPhPhoneLast10(phoneLast10);
     memoryOtpSessions.delete(phone);
     try {
         const supabase = getSupabaseAdmin();
@@ -139,7 +136,7 @@ export async function verifySmsOtp(
     submittedCode: string,
     options?: { consumeOnSuccess?: boolean }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-    const phone = normalizePhoneLast10(phoneLast10);
+    const phone = extractPhPhoneLast10(phoneLast10);
     const code = normalizeCode(submittedCode);
     if (!/^\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) {
         return { ok: false, error: "Invalid OTP. Enter the 6-digit code." };

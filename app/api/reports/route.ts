@@ -10,6 +10,7 @@ import { getReportsListLimitCap } from "@/lib/api-session";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { accountReporterHashFromSession } from "@/lib/reporter-identity";
 import { getUserByEmail, getUserByPhoneLast10 } from "@/lib/app-users";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 import {
   CATEGORY_LABELS,
   isGender,
@@ -82,7 +83,7 @@ export async function POST(request: Request) {
       if (session) {
         const user = session.username.includes("@")
           ? await getUserByEmail(session.username)
-          : await getUserByPhoneLast10(session.username.replace(/\D/g, "").slice(-10));
+          : await getUserByPhoneLast10(extractPhPhoneLast10(session.username));
 
         if (user?.suspended_until) {
           const suspendedUntil = new Date(user.suspended_until);

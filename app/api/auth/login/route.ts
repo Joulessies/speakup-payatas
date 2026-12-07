@@ -10,6 +10,7 @@ import {
 import { verifyPassword, hashPassword } from "@/lib/password";
 import { sendVonageSms } from "@/lib/vonage-sms";
 import { verifySmsOtp } from "@/lib/sms-otp";
+import { extractPhPhoneLast10, parsePhPhoneLast10 } from "@/lib/phone";
 
 function getRedirectByRole(role: UserRole) {
     return role === "admin" ? "/admin/dashboard" : role === "staff" ? "/staff/dashboard" : "/dashboard";
@@ -25,8 +26,8 @@ function isDuplicateKeyError(message: string) {
 
 /** Fire-and-forget login / registration SMS to the user's registered PH mobile (stored as last 10 digits). */
 function scheduleSignInNoticeSms(action: string, phoneLast10: string | null | undefined) {
-    const digits = String(phoneLast10 ?? "").replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(digits))
+    const digits = parsePhPhoneLast10(phoneLast10);
+    if (!digits)
         return;
     const isRegister = action === "register";
     const custom = isRegister
@@ -50,8 +51,8 @@ export async function POST(request: Request) {
         const method = String(body?.method ?? "email").trim().toLowerCase();
         const email = normalizeEmail(String(body?.email ?? ""));
         const emailPassword = String(body?.password ?? "").trim();
-        const phone = String(body?.phone ?? "").replace(/\D/g, "").slice(-10);
-        const registrationPhone = String(body?.registration_phone ?? "").replace(/\D/g, "").slice(-10);
+        const phone = extractPhPhoneLast10(body?.phone);
+        const registrationPhone = extractPhPhoneLast10(body?.registration_phone);
         const otp = String(body?.otp ?? "").trim();
 
         const { adminEmail, staffEmail } = await ensureSystemAccountsInDb();
@@ -124,8 +125,8 @@ export async function POST(request: Request) {
 
             let row = await getUserByEmail(email);
             if (!row) {
-                const cleanedPhone = email.replace(/\D/g, "").slice(-10);
-                if (/^\d{10}$/.test(cleanedPhone)) {
+                const cleanedPhone = parsePhPhoneLast10(email);
+                if (cleanedPhone) {
                     row = await getUserByPhoneLast10(cleanedPhone);
                 }
             }
@@ -228,7 +229,7 @@ export async function POST(request: Request) {
             }
             const token = await signAuthPayload({
                 role: "user",
-                username: `+63${legacyPhone.replace(/\D/g, "").slice(-10)}`,
+                username: `+63${extractPhPhoneLast10(legacyPhone)}`,
                 phone: legacyPhone,
                 exp: Date.now() + 1000 * 60 * 60 * 8,
             });

@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import { cookies } from "next/headers";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { getUserByEmail, getUserByPhoneLast10 } from "@/lib/app-users";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 
 /** Same salt the browser uses, so a device hash and an account hash stay comparable. */
 export function hashReporterKey(raw: string) {
@@ -17,7 +18,7 @@ export async function accountReporterHashFromSession(): Promise<string | null> {
         return null;
     const user = session.username.includes("@")
         ? await getUserByEmail(session.username)
-        : await getUserByPhoneLast10(session.username.replace(/\D/g, "").slice(-10));
+        : await getUserByPhoneLast10(extractPhPhoneLast10(session.username));
     if (!user)
         return null;
     return hashReporterKey(`account:${user.id}`);

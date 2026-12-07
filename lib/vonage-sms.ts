@@ -1,12 +1,6 @@
 /** Sends one SMS through Vonage. Recipients are Philippine mobiles. */
 
-function normalizeTo63(phoneLast10: string) {
-    const digits = phoneLast10.replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(digits)) {
-        throw new Error("Enter a valid PH mobile number.");
-    }
-    return `63${digits}`;
-}
+import { toPh63 } from "@/lib/phone";
 
 export async function sendVonageSms(phoneLast10: string, message: string) {
     const text = message.trim();
@@ -26,7 +20,7 @@ export async function sendVonageSms(phoneLast10: string, message: string) {
         body: JSON.stringify({
             api_key: apiKey,
             api_secret: apiSecret,
-            to: normalizeTo63(phoneLast10),
+            to: toPh63(phoneLast10),
             from,
             text,
         }),

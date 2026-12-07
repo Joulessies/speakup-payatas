@@ -5,6 +5,7 @@
 
 import { issueSmsOtp, verifySmsOtp, invalidateSmsOtp } from "@/lib/sms-otp";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { extractPhPhoneLast10, parsePhPhoneLast10 } from "@/lib/phone";
 
 /**
  * Generate a 6-digit numeric reset token for the specified phone number
@@ -28,18 +29,15 @@ export async function verifyPasswordResetToken(
     token: string,
     consume: boolean = true,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-    const phone = phoneLast10.replace(/\D/g, "").slice(-10);
+    const phone = extractPhPhoneLast10(phoneLast10);
     return await verifySmsOtp(phone, token, { consumeOnSuccess: consume });
 }
 
-/**
- * Invalidate/clear reset token after use
- */
 /** Saves a code Supabase already accepted so the password form can check it again. */
 export async function rememberVerifiedResetCode(phoneLast10: string, token: string): Promise<void> {
-    const phone = phoneLast10.replace(/\D/g, "").slice(-10);
+    const phone = parsePhPhoneLast10(phoneLast10);
     const code = token.replace(/\D/g, "").slice(0, 6);
-    if (!/^\d{10}$/.test(phone) || !/^\d{6}$/.test(code)) return;
+    if (!phone || !/^\d{6}$/.test(code)) return;
     await getSupabaseAdmin().from("sms_otp_sessions").upsert(
         {
             phone_last10: phone,

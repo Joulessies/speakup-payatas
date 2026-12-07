@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { toPhE164 } from "@/lib/phone";
 
 let client: SupabaseClient | null = null;
 
@@ -16,11 +17,7 @@ function authClient() {
 }
 
 export function toPhilippineE164(phone: string) {
-    const last10 = phone.replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(last10)) {
-        throw new Error("Enter a valid PH mobile number.");
-    }
-    return `+63${last10}`;
+    return toPhE164(phone);
 }
 
 function explain(error: { message: string }) {

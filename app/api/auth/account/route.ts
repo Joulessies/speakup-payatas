@@ -8,17 +8,12 @@ import { getUserByEmail, getUserByPhoneLast10, isReservedStaffEmail, type AppUse
 import { sendBrevoEmail } from "@/lib/brevo-email";
 import { sendVonageSms } from "@/lib/vonage-sms";
 import { hashReporterKey } from "@/lib/reporter-identity";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 12;
 
 function normalizeEmail(value: string) {
     return value.trim().toLowerCase();
-}
-
-function parsePhoneLast10(raw: string): string | null {
-    const d = raw.replace(/\D/g, "");
-    if (d.length >= 10) return d.slice(-10);
-    return null;
 }
 
 async function resolveCurrentUser(): Promise<{ row: AppUserRow; session: AuthPayload } | null> {
@@ -29,7 +24,7 @@ async function resolveCurrentUser(): Promise<{ row: AppUserRow; session: AuthPay
     if (username && username.includes("@")) {
         row = await getUserByEmail(username);
     } else if (username) {
-        const phone10 = parsePhoneLast10(username);
+        const phone10 = parsePhPhoneLast10(username);
         if (phone10) row = await getUserByPhoneLast10(phone10);
     }
     if (!row) return null;
@@ -127,7 +122,7 @@ export async function PATCH(request: Request) {
     }
 
     if (wantsPhone) {
-        const phone10 = parsePhoneLast10(String(body.phone));
+        const phone10 = parsePhPhoneLast10(String(body.phone));
         if (!phone10) {
             return NextResponse.json({ error: "Enter a valid 10-digit PH mobile number." }, { status: 400 });
         }

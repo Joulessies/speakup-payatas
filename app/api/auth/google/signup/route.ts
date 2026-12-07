@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getUserByEmail, getUserByPhoneLast10, insertGoogleUser } from "@/lib/app-users";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 import {
     GOOGLE_OAUTH_COOKIE_PATH,
     GOOGLE_SIGNUP_COOKIE,
@@ -39,8 +40,8 @@ export async function POST(request: NextRequest) {
     if (!signup)
         return expired();
     const body = await request.json().catch(() => null);
-    const phone = String(body?.phone ?? "").replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(phone))
+    const phone = parsePhPhoneLast10(body?.phone);
+    if (!phone)
         return NextResponse.json({ error: "Enter a valid 10-digit PH mobile number (e.g., 09171234567)." }, { status: 400 });
 
     try {

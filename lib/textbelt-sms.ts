@@ -1,3 +1,5 @@
+import { toPhE164 } from "@/lib/phone";
+
 /**
  * Textbelt Free SMS Integration (Zero signup required)
  * Uses the public free key 'textbelt' (1 free SMS per day per IP) or paid custom key.
@@ -5,16 +7,12 @@
 
 const TEXTBELT_ENDPOINT = "https://textbelt.com/text";
 
-function normalizeToInternationalPh(phoneLast10: string): string {
-    return `+63${phoneLast10.replace(/\D/g, "").slice(-10)}`;
-}
-
 export async function sendTextbeltSms(phoneLast10: string, message: string): Promise<{ success: boolean; textId?: string; quotaRemaining?: number }> {
     if (!message.trim()) {
         throw new Error("SMS message cannot be empty.");
     }
 
-    const phone = normalizeToInternationalPh(phoneLast10);
+    const phone = toPhE164(phoneLast10);
     const key = process.env.TEXTBELT_KEY?.trim() || "textbelt";
 
     const res = await fetch(TEXTBELT_ENDPOINT, {
