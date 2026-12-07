@@ -229,12 +229,16 @@ export default function PredictiveAnalytics({ isDark }: { isDark: boolean }) {
         chartData[lastHistoryIdx].forecastCount = chartData[lastHistoryIdx].historyCount;
     }
 
-    const CustomTooltip = ({ active, payload, label }: any) => {
+    const CustomTooltip = ({ active, payload, label }: {
+        active?: boolean;
+        payload?: { value?: number | null; dataKey?: string }[];
+        label?: string;
+    }) => {
         if (active && payload && payload.length) {
             return (
                 <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
                     <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label}</p>
-                    {payload.map((entry: any, index: number) => {
+                    {payload.map((entry, index) => {
                         if (entry.value === null) return null;
                         const isForecast = entry.dataKey === "forecastCount";
                         return (

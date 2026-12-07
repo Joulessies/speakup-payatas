@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useCallback, type Dispatch, type SetState
 import dynamic from "next/dynamic";
 import { useTheme } from "@/components/theme-provider";
 import { useLanguage } from "@/components/language-provider";
-import { translateCategory } from "@/lib/i18n";
+import { translateCategory, type Translations } from "@/lib/i18n";
 import { Loader2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, BarChart3, Flame, ShieldAlert, MapPin, Download, Layers, Radio, Navigation, Play, Pause, Compass, Eye } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import VerificationPanel from "./verification-panel";
@@ -62,7 +62,7 @@ type PlaybackFrame = {
     ][];
 };
 
-function getDensityLabel(count: number, t: any) {
+function getDensityLabel(count: number, t: Translations) {
     if (count >= 15)
         return { text: t.sevCritical || "Critical", color: "bg-red-500" };
     if (count >= 10)

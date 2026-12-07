@@ -32,15 +32,18 @@ export default function TrendChart({ data, isDark, }: {
         data.some((d) => Object.keys(d.categories).some((raw) => (resolveCategory(raw) ?? "other") === cat)),
     );
 
-    const CustomTooltip = ({ active, payload, label }: any) => {
+    const CustomTooltip = ({ active, payload, label }: {
+        active?: boolean;
+        payload?: { value?: number; color?: string; name?: string }[];
+        label?: string;
+    }) => {
         if (active && payload && payload.length) {
-            // Count total from payload
-            const total = payload.reduce((sum: number, entry: any) => sum + (entry.value || 0), 0);
+            const total = payload.reduce((sum, entry) => sum + (entry.value || 0), 0);
             return (
                 <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
                     <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label} · {total} Reports</p>
                     <div className="space-y-1.5">
-                        {payload.map((entry: any, index: number) => {
+                        {payload.map((entry, index) => {
                             if (!entry.value) return null;
                             return (
                                 <div key={index} className="flex items-center justify-between gap-4 font-medium">

@@ -7,7 +7,13 @@ import Link from "next/link";
 import TransparencyBoard from "@/components/transparency-board";
 import PredictiveAnalytics from "@/components/predictive-analytics";
 import { Area, AreaChart, ResponsiveContainer, Tooltip as RechartsTooltip, XAxis } from "recharts";
-import { CATEGORY_COLORS, CATEGORY_LABELS, resolveCategory } from "@/types";
+import { CATEGORY_COLORS, CATEGORY_LABELS, resolveCategory, type Report } from "@/types";
+
+interface ChartTooltipProps {
+    active?: boolean;
+    payload?: { value?: number }[];
+    label?: string;
+}
 
 interface TrendPoint {
     date: string;
@@ -32,7 +38,7 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
         formattedDate: new Date(d.date + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" })
     }));
 
-    const CustomTooltip = ({ active, payload, label }: any) => {
+    const CustomTooltip = ({ active, payload, label }: ChartTooltipProps) => {
         if (active && payload && payload.length) {
             return (
                 <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
@@ -92,7 +98,7 @@ export default function UserDashboard() {
     const isDark = theme === "dark";
     const [reporterHash, setReporterHash] = useState<string | null>(null);
     const [reportCount, setReportCount] = useState<{ total: number; pending: number; resolved: number } | null>(null);
-    const [myReports, setMyReports] = useState<any[]>([]);
+    const [myReports, setMyReports] = useState<Report[]>([]);
     const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
     const [analyticsLoading, setAnalyticsLoading] = useState(true);
     const [statsLoading, setStatsLoading] = useState(true);

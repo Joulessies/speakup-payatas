@@ -257,13 +257,15 @@ function getUrgencyBadge(severity?: number, isDark = false) {
   };
 }
 
+type NoisePoint = Partial<ClusterReport> & { latitude: number; longitude: number };
+
 interface AdminMapProps {
   clusters: (ClusterResult & { weighted_score?: number })[];
   selectedCluster: number | null;
   onClusterClick: (index: number | null) => void;
   showHeatmap?: boolean;
   heatPoints?: [number, number, number][];
-  noisePoints?: (ClusterReport | { latitude: number; longitude: number })[];
+  noisePoints?: NoisePoint[];
   onMapBoundsChange?: (bounds: {
     north: number;
     south: number;
@@ -299,7 +301,7 @@ function AdminMapInnerLoaded({
   // Point Peek & Interaction States
   const [activeReportId, setActiveReportId] = useState<string | null>(null);
   const [infoWindowMode, setInfoWindowMode] = useState<"cluster" | "peek">("cluster");
-  const [activeNoisePoint, setActiveNoisePoint] = useState<ClusterReport | null>(null);
+  const [activeNoisePoint, setActiveNoisePoint] = useState<NoisePoint | null>(null);
 
   // New High-Density Navigation States
   const [clusterCategoryFilter, setClusterCategoryFilter] = useState<string | null>(null);
@@ -613,7 +615,7 @@ function AdminMapInnerLoaded({
           })}
 
         {/* Scattered / Isolated Noise Points (Clickable) */}
-        {noisePoints.map((point: any, i: number) => {
+        {noisePoints.map((point, i) => {
           const isNoiseSelected =
             activeNoisePoint &&
             (activeNoisePoint.id ? activeNoisePoint.id === point.id : activeNoisePoint === point);
