@@ -11,16 +11,10 @@ import {
     updateAppUserById,
     type AppUserRow,
 } from "@/lib/app-users";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 function normalizeEmail(value: string) {
     return value.trim().toLowerCase();
-}
-
-function parsePhoneLast10(raw: string): string | null {
-    const d = raw.replace(/\D/g, "");
-    if (d.length >= 10)
-        return d.slice(-10);
-    return null;
 }
 
 export async function GET() {
@@ -72,7 +66,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: true, user: appUserRowToAdminPayload(row) }, { status: 201 });
         }
 
-        const phone10 = parsePhoneLast10(username);
+        const phone10 = parsePhPhoneLast10(username);
         if (!phone10) {
             return NextResponse.json({ error: "Enter a valid email or 10-digit Philippine mobile number." }, { status: 400 });
         }

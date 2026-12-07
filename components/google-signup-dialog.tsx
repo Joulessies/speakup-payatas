@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 
 const SIGNUP_URL = "/api/auth/google/signup";
 const FAILED = "Couldn't create your account. Please try again.";
@@ -25,7 +26,7 @@ export default function GoogleSignupDialog({ isDark, onShowTerms, onClose }: Goo
     const [agreedToTerms, setAgreedToTerms] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const phoneLast10 = phone.replace(/\D/g, "").slice(-10);
+    const phoneLast10 = extractPhPhoneLast10(phone);
 
     useEffect(() => {
         let active = true;

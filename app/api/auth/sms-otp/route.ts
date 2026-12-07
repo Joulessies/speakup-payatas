@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { invalidateSmsOtp, issueSmsOtp } from "@/lib/sms-otp";
 import { sendVonageSms } from "@/lib/vonage-sms";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 export async function POST(request: Request) {
     try {
         const body = await request.json();
-        const phone = String(body?.phone ?? "").replace(/\D/g, "").slice(-10);
-        if (!/^\d{10}$/.test(phone)) {
+        const phone = parsePhPhoneLast10(body?.phone);
+        if (!phone) {
             return NextResponse.json({ error: "Invalid phone number." }, { status: 400 });
         }
 

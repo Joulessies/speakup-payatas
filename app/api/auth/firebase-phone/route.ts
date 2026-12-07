@@ -2,12 +2,7 @@ import { NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, signAuthPayload } from "@/lib/auth";
 import { ensureSystemAccountsInDb, getUserByPhoneLast10, insertPhoneUser } from "@/lib/app-users";
 import { getFirebaseAdminAuth } from "@/lib/firebase-admin";
-
-function parsePhoneLast10(phoneE164: string): string | null {
-    const digits = phoneE164.replace(/\D/g, "");
-    const last10 = digits.slice(-10);
-    return /^\d{10}$/.test(last10) ? last10 : null;
-}
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 export async function POST(request: Request) {
     try {
@@ -22,7 +17,7 @@ export async function POST(request: Request) {
 
         const decoded = await getFirebaseAdminAuth().verifyIdToken(idToken);
         const phoneNumber = decoded.phone_number ?? "";
-        const phoneLast10 = parsePhoneLast10(phoneNumber);
+        const phoneLast10 = parsePhPhoneLast10(phoneNumber);
         if (!phoneLast10) {
             return NextResponse.json({ error: "No valid phone number found in Firebase token." }, { status: 401 });
         }

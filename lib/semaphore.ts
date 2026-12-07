@@ -3,12 +3,9 @@ import { sendMessageBirdSmsToPhLast10 } from "@/lib/messagebird-sms";
 import { sendTextbeltSms } from "@/lib/textbelt-sms";
 import { sendTextbeeSms } from "@/lib/textbee-sms";
 import { getSmsBackend, isMockSmsDelivery, logMockSms } from "@/lib/sms-provider";
+import { toPh63 } from "@/lib/phone";
 
 const SEMAPHORE_BASE_URL = "https://api.semaphore.co/api/v4";
-
-function normalizeTo63(phoneLast10: string) {
-    return `63${phoneLast10}`;
-}
 
 function otpMessageBody(code: string): string {
     const messageTemplate = process.env.SMS_OTP_MESSAGE?.trim()
@@ -54,7 +51,7 @@ export async function sendSemaphoreOtpSms(phoneLast10: string, code: string) {
         throw new Error("Missing SEMAPHORE_API_KEY for SMS OTP.");
     }
 
-    const number = normalizeTo63(phoneLast10);
+    const number = toPh63(phoneLast10);
     const sendername = (process.env.SEMAPHORE_SENDERNAME?.trim() || "SPKPAYATAS").slice(0, 11);
     const messageBody = otpMessageBody(code);
 
@@ -135,7 +132,7 @@ export async function sendSemaphoreTransactionalSms(phoneLast10: string, message
         throw new Error("Missing SEMAPHORE_API_KEY for SMS.");
     }
 
-    const number = normalizeTo63(phoneLast10);
+    const number = toPh63(phoneLast10);
     const sendername = (process.env.SEMAPHORE_SENDERNAME?.trim() || "SPKPAYATAS").slice(0, 11);
 
     const payload = new URLSearchParams();

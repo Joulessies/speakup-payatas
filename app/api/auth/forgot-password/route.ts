@@ -4,14 +4,11 @@ import { verifyPasswordResetToken, invalidatePasswordResetToken, createPasswordR
 import { sendBrevoEmail } from "@/lib/brevo-email";
 import { sendVonageSms } from "@/lib/vonage-sms";
 import { validatePassword } from "@/lib/password-validation";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 // In-memory rate limiting map for password reset requests (1 request per 30s per user)
 const forgotPasswordRateLimits = new Map<string, number>();
 const RATE_LIMIT_COOLDOWN_MS = 30 * 1000; // 30 seconds
-
-function normalizePhoneLast10(raw: string): string {
-    return raw.replace(/\D/g, "").slice(-10);
-}
 
 async function findUserByIdentifier(identifier: string) {
     const trimmed = identifier.trim().toLowerCase();
@@ -22,8 +19,8 @@ async function findUserByIdentifier(identifier: string) {
         if (user) return user;
     }
 
-    const phone10 = normalizePhoneLast10(trimmed);
-    if (/^\d{10}$/.test(phone10)) {
+    const phone10 = parsePhPhoneLast10(trimmed);
+    if (phone10) {
         const user = await getUserByPhoneLast10(phone10);
         if (user) return user;
     }

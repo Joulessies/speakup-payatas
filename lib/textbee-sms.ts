@@ -1,12 +1,9 @@
+import { toPhE164 } from "@/lib/phone";
+
 /**
  * TextBee SMS Gateway Integration (Free Android Phone Gateway)
  * Documentation: https://textbee.dev
  */
-
-function normalizeToInternationalPh(phoneLast10: string): string {
-    const digits = phoneLast10.replace(/\D/g, "").slice(-10);
-    return `+63${digits}`;
-}
 
 let cachedDeviceId: string | null = null;
 
@@ -45,7 +42,7 @@ export async function sendTextbeeSms(phoneLast10: string, message: string): Prom
     }
 
     const deviceId = await resolveDeviceId(apiKey);
-    const recipient = normalizeToInternationalPh(phoneLast10);
+    const recipient = toPhE164(phoneLast10);
 
     // TextBee v1 API endpoint
     const url = `https://api.textbee.dev/api/v1/gateway/devices/${encodeURIComponent(deviceId)}/sendSMS`;

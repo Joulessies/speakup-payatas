@@ -1,11 +1,8 @@
+import { toPh63 } from "@/lib/phone";
+
 /** Send outbound SMS via MessageBird REST API. Docs: https://developers.messagebird.com/api/sms-messaging */
 
 const MESSAGEBIRD_MESSAGES_URL = "https://rest.messagebird.com/messages";
-
-/** Philippine mobile stored as last 10 digits (e.g. 9171234567) → MSISDN without + prefix */
-function phMsisdn(phoneLast10: string): string {
-    return `63${phoneLast10}`;
-}
 
 /**
  * @param phoneLast10 — Philippine mobile last 10 digits
@@ -22,7 +19,7 @@ export async function sendMessageBirdSmsToPhLast10(phoneLast10: string, body: st
     }
 
     const originator = (process.env.MESSAGEBIRD_ORIGINATOR?.trim() || "SpeakUp").slice(0, 11);
-    const recipients = phMsisdn(phoneLast10);
+    const recipients = toPh63(phoneLast10);
 
     const payload = new URLSearchParams();
     payload.set("recipients", recipients);

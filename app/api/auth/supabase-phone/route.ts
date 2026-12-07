@@ -2,12 +2,7 @@ import { NextResponse } from "next/server";
 import { AUTH_COOKIE_NAME, signAuthPayload } from "@/lib/auth";
 import { ensureSystemAccountsInDb, getUserByPhoneLast10, insertPhoneUser } from "@/lib/app-users";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
-
-function parsePhoneLast10(phoneE164: string): string | null {
-    const digits = phoneE164.replace(/\D/g, "");
-    const last10 = digits.slice(-10);
-    return /^\d{10}$/.test(last10) ? last10 : null;
-}
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 export async function POST(request: Request) {
     try {
@@ -30,7 +25,7 @@ export async function POST(request: Request) {
         }
 
         const phoneNumber = authData.user.phone ?? "";
-        const phoneLast10 = parsePhoneLast10(phoneNumber);
+        const phoneLast10 = parsePhPhoneLast10(phoneNumber);
         if (!phoneLast10) {
             return NextResponse.json({ error: "No valid phone number on Supabase user." }, { status: 401 });
         }

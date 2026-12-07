@@ -19,6 +19,7 @@ import {
     ShieldAlert,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
+import { extractPhPhoneLast10 } from "@/lib/phone";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -112,10 +113,10 @@ export default function AccountSettingsPage() {
         };
     }, [router]);
 
-    const normalizedPhoneLast10 = phone.replace(/\D/g, "").slice(-10);
+    const normalizedPhoneLast10 = extractPhPhoneLast10(phone);
     const emailChanged = account?.email !== null && email.trim().toLowerCase() !== (account?.email ?? "");
     const phoneChanged = (() => {
-        const accountPhone10 = (account?.phone ?? "").replace(/^\+63/, "").replace(/\D/g, "").slice(-10);
+        const accountPhone10 = extractPhPhoneLast10((account?.phone ?? "").replace(/^\+63/, ""));
         return normalizedPhoneLast10 !== accountPhone10;
     })();
     const wantsPasswordChange = newPassword.length > 0;

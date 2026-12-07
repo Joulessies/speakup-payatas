@@ -1,3 +1,5 @@
+import { parsePhPhoneLast10 } from "@/lib/phone";
+
 /**
  * Delivery backends: mock logs only; Semaphore & MessageBird send real SMS (paid).
  */
@@ -64,8 +66,8 @@ export function logMockSms(tag: string, payload: Record<string, unknown>): void 
 
 /** Sends a short notice to a Philippine mobile. Returns false when no real SMS provider is configured. */
 export async function sendNoticeSms(phoneLast10: string, message: string): Promise<boolean> {
-    const digits = phoneLast10.replace(/\D/g, "").slice(-10);
-    if (!/^\d{10}$/.test(digits))
+    const digits = parsePhPhoneLast10(phoneLast10);
+    if (!digits)
         return false;
     const backend = getSmsBackend();
     if (backend === "mock") {

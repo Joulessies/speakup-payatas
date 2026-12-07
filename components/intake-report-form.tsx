@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { toast } from "sonner";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 import {
     ArrowRight,
     CheckCircle2,
@@ -538,7 +539,7 @@ export default function IntakeReportForm({ queueHref }: { queueHref: string }) {
                                 </div>
 
                                 {/* Instant SMS Dispatch Option */}
-                                {saved.contact && saved.contact.replace(/\D/g, "").slice(-10).length === 10 && (
+                                {saved.contact && parsePhPhoneLast10(saved.contact) !== null && (
                                     <div className="flex items-center gap-2 pt-1">
                                         <Button
                                             type="button"

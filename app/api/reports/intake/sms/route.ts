@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireStaffSession } from "@/lib/api-session";
 import { sendNoticeSms } from "@/lib/sms-provider";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 export async function POST(request: Request) {
   const auth = await requireStaffSession();
@@ -18,8 +19,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Missing receipt reference number" }, { status: 400 });
     }
 
-    const cleanDigits = contact.replace(/\D/g, "").slice(-10);
-    if (cleanDigits.length !== 10) {
+    const cleanDigits = parsePhPhoneLast10(contact);
+    if (!cleanDigits) {
       return NextResponse.json(
         { error: "Invalid mobile number. Must be a valid 10- or 11-digit Philippine number (e.g. 09171234567)." },
         { status: 400 }

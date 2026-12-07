@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { getUserByPhoneLast10 } from "@/lib/app-users";
+import { parsePhPhoneLast10 } from "@/lib/phone";
 
 export async function POST(request: Request) {
     try {
         const body = await request.json();
         const action = String(body?.action ?? "login").trim().toLowerCase();
-        const phone = String(body?.phone ?? "").replace(/\D/g, "").slice(-10);
+        const phone = parsePhPhoneLast10(body?.phone);
 
-        if (!/^\d{10}$/.test(phone)) {
+        if (!phone) {
             return NextResponse.json({ error: "Invalid phone number." }, { status: 400 });
         }
 
