@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireStaffSession } from "@/lib/api-session";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { accountReporterHashFromSession } from "@/lib/reporter-identity";
 
@@ -26,6 +27,8 @@ function matchesResident(row: { recipient_hash?: string | null; recipient_role?:
 }
 
 export async function POST(request: Request) {
+    const gate = await requireStaffSession();
+    if (!gate.ok) return gate.response;
     try {
         const body = await request.json();
         const { recipient_hash, recipient_role, type, title, message, report_id } = body;

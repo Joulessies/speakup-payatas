@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminSession } from "@/lib/api-session";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 function configErrorResponse(err: unknown) {
@@ -7,6 +8,8 @@ function configErrorResponse(err: unknown) {
 }
 
 export async function POST(request: Request) {
+    const gate = await requireAdminSession();
+    if (!gate.ok) return gate.response;
     try {
         const body = await request.json();
         const { reporter_hash, reason } = body as { reporter_hash?: string; reason?: string };
@@ -39,6 +42,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET() {
+    const gate = await requireAdminSession();
+    if (!gate.ok) return gate.response;
     try {
         const { data, error } = await getSupabaseAdmin()
             .from("spam_blocks")
@@ -54,6 +59,8 @@ export async function GET() {
 }
 
 export async function DELETE(request: Request) {
+    const gate = await requireAdminSession();
+    if (!gate.ok) return gate.response;
     try {
         const body = await request.json();
         const { reporter_hash } = body as { reporter_hash?: string };
