@@ -20,6 +20,29 @@ interface AnalyticsData {
     category_distribution: Record<string, number>;
 }
 
+function DashboardLineTooltip({ active, payload, label, isDark }: {
+    active?: boolean;
+    payload?: { value?: number }[];
+    label?: string;
+    isDark: boolean;
+}) {
+    if (active && payload && payload.length) {
+        return (
+            <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
+                <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label}</p>
+                <div className="flex items-center justify-between gap-4 mt-1.5 font-medium">
+                    <span className={`flex items-center gap-1.5 ${isDark ? "text-white/80" : "text-gray-600"}`}>
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        Reports
+                    </span>
+                    <span className="font-bold">{payload[0].value}</span>
+                </div>
+            </div>
+        );
+    }
+    return null;
+}
+
 function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
     if (!data || data.length < 2) return (
         <div className={`h-32 flex items-center justify-center text-xs ${isDark ? "text-white/30" : "text-gray-400"}`}>
@@ -31,24 +54,6 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
         ...d,
         formattedDate: new Date(d.date + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" })
     }));
-
-    const CustomTooltip = ({ active, payload, label }: any) => {
-        if (active && payload && payload.length) {
-            return (
-                <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
-                    <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label}</p>
-                    <div className="flex items-center justify-between gap-4 mt-1.5 font-medium">
-                        <span className={`flex items-center gap-1.5 ${isDark ? "text-white/80" : "text-gray-600"}`}>
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            Reports
-                        </span>
-                        <span className="font-bold">{payload[0].value}</span>
-                    </div>
-                </div>
-            );
-        }
-        return null;
-    };
 
     return (
         <div className="w-full h-36 mt-2" style={{ fontFamily: "inherit", marginLeft: "-10px" }}>
@@ -69,7 +74,7 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
                         minTickGap={20}
                     />
                     <RechartsTooltip
-                        content={<CustomTooltip />}
+                        content={<DashboardLineTooltip isDark={isDark} />}
                         cursor={{ stroke: isDark ? 'rgba(16,185,129,0.2)' : 'rgba(5,150,105,0.1)', strokeWidth: 1, strokeDasharray: '3 3' }}
                     />
                     <Area

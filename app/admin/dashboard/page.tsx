@@ -45,63 +45,61 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadDashboardData();
-  }, []);
-
-  const loadDashboardData = async () => {
-    setLoading(true);
-    try {
-      // Fetch reports
-      const reportsRes = await fetch("/api/reports?limit=500");
-      const reportsData = await reportsRes.json();
-      const reports = reportsData.reports || [];
-
-      // Fetch users
-      const usersRes = await fetch("/api/users");
-      const usersData = await usersRes.json();
-      const users = usersData.users || [];
-
-      // Calculate stats
-      const stats: AdminStats = {
-        totalReports: reports.length,
-        totalUsers: users.length,
-        activeHotspots: 0, // Will be updated from clusters API
-        unreviewedCount: reports.filter(
-          (r: any) => r.verification_status === "unreviewed",
-        ).length,
-        spamCount: reports.filter((r: any) => r.verification_status === "spam")
-          .length,
-        resolvedCount: reports.filter((r: any) => r.status === "resolved")
-          .length,
-        byCategory: {},
-        recentReports: reports.slice(0, 5),
-      };
-
-      reports.forEach((r: any) => {
-        const cat = r.category || "other";
-        stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
-      });
-
-      // Fetch hotspots
+    let cancelled = false;
+    const loadDashboardData = async () => {
       try {
-        const clustersRes = await fetch("/api/clusters", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ window: "30d" }),
-        });
-        const clustersData = await clustersRes.json();
-        stats.activeHotspots = clustersData.clusters?.length || 0;
-      } catch {
-        // Hotspots fetch failed, continue without it
-      }
+        const reportsRes = await fetch("/api/reports?limit=500");
+        const reportsData = await reportsRes.json();
+        const reports = reportsData.reports || [];
 
-      setStats(stats);
-    } catch (error) {
-      console.error("Failed to load dashboard data:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+        const usersRes = await fetch("/api/users");
+        const usersData = await usersRes.json();
+        const users = usersData.users || [];
+
+        const stats: AdminStats = {
+          totalReports: reports.length,
+          totalUsers: users.length,
+          activeHotspots: 0,
+          unreviewedCount: reports.filter(
+            (r: any) => r.verification_status === "unreviewed",
+          ).length,
+          spamCount: reports.filter((r: any) => r.verification_status === "spam")
+            .length,
+          resolvedCount: reports.filter((r: any) => r.status === "resolved")
+            .length,
+          byCategory: {},
+          recentReports: reports.slice(0, 5),
+        };
+
+        reports.forEach((r: any) => {
+          const cat = r.category || "other";
+          stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
+        });
+
+        try {
+          const clustersRes = await fetch("/api/clusters", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ window: "30d" }),
+          });
+          const clustersData = await clustersRes.json();
+          stats.activeHotspots = clustersData.clusters?.length || 0;
+        } catch {
+          // Hotspots fetch failed, continue without it
+        }
+
+        if (!cancelled) setStats(stats);
+      } catch (error) {
+        console.error("Failed to load dashboard data:", error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void loadDashboardData();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div

@@ -33,66 +33,62 @@ export default function StaffMonthlySummary() {
     const [currentMonth, setCurrentMonth] = useState(new Date());
 
     useEffect(() => {
-        loadMonthlyData();
+        let cancelled = false;
+        const loadMonthlyData = async () => {
+            try {
+                const year = currentMonth.getFullYear();
+                const month = currentMonth.getMonth();
+                const startDate = new Date(year, month, 1).toISOString();
+                const endDate = new Date(year, month + 1, 0).toISOString();
+
+                const res = await fetch(`/api/reports?start_date=${startDate}&end_date=${endDate}&limit=1000`);
+                const result = await res.json();
+                const reports = result.reports || [];
+
+                const monthData: MonthlyData = {
+                    month: currentMonth.toLocaleDateString("en-PH", { year: "numeric", month: "long" }),
+                    total: reports.length,
+                    byCategory: {},
+                    byArea: {},
+                    byStatus: {},
+                    topIssues: [],
+                    mostAffectedAreas: [],
+                    rawReports: reports,
+                };
+
+                reports.forEach((r: any) => {
+                    const cat = r.category || "other";
+                    monthData.byCategory[cat] = (monthData.byCategory[cat] || 0) + 1;
+
+                    const status = r.status || "pending";
+                    monthData.byStatus[status] = (monthData.byStatus[status] || 0) + 1;
+
+                    const area = reportArea(r);
+                    monthData.byArea[area] = (monthData.byArea[area] || 0) + 1;
+                });
+
+                monthData.topIssues = Object.entries(monthData.byCategory)
+                    .map(([category, count]) => ({ category, count }))
+                    .sort((a, b) => b.count - a.count)
+                    .slice(0, 5);
+
+                monthData.mostAffectedAreas = Object.entries(monthData.byArea)
+                    .map(([area, count]) => ({ area, count }))
+                    .sort((a, b) => b.count - a.count)
+                    .slice(0, 5);
+
+                if (!cancelled) setData(monthData);
+            } catch (error) {
+                console.error("Failed to load monthly data:", error);
+            } finally {
+                if (!cancelled) setLoading(false);
+            }
+        };
+        void loadMonthlyData();
+        return () => {
+            cancelled = true;
+        };
     }, [currentMonth]);
-
-    const loadMonthlyData = async () => {
-        setLoading(true);
-        try {
-            // Calculate date range for current month view
-            const year = currentMonth.getFullYear();
-            const month = currentMonth.getMonth();
-            const startDate = new Date(year, month, 1).toISOString();
-            const endDate = new Date(year, month + 1, 0).toISOString();
-
-            const res = await fetch(`/api/reports?start_date=${startDate}&end_date=${endDate}&limit=1000`);
-            const result = await res.json();
-            const reports = result.reports || [];
-
-            // Process data
-            const monthData: MonthlyData = {
-                month: currentMonth.toLocaleDateString("en-PH", { year: "numeric", month: "long" }),
-                total: reports.length,
-                byCategory: {},
-                byArea: {},
-                byStatus: {},
-                topIssues: [],
-                mostAffectedAreas: [],
-                rawReports: reports,
-            };
-
-            reports.forEach((r: any) => {
-                // Category
-                const cat = r.category || "other";
-                monthData.byCategory[cat] = (monthData.byCategory[cat] || 0) + 1;
-
-                // Status
-                const status = r.status || "pending";
-                monthData.byStatus[status] = (monthData.byStatus[status] || 0) + 1;
-
-                const area = reportArea(r);
-                monthData.byArea[area] = (monthData.byArea[area] || 0) + 1;
-            });
-
-            // Calculate top issues
-            monthData.topIssues = Object.entries(monthData.byCategory)
-                .map(([category, count]) => ({ category, count }))
-                .sort((a, b) => b.count - a.count)
-                .slice(0, 5);
-
-            // Calculate most affected areas
-            monthData.mostAffectedAreas = Object.entries(monthData.byArea)
-                .map(([area, count]) => ({ area, count }))
-                .sort((a, b) => b.count - a.count)
-                .slice(0, 5);
-
-            setData(monthData);
-        } catch (error) {
-            console.error("Failed to load monthly data:", error);
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const exportToCSV = () => {
         if (!data || !data.rawReports) return;
@@ -122,6 +118,7 @@ export default function StaffMonthlySummary() {
     const changeMonth = (offset: number) => {
         const newMonth = new Date(currentMonth);
         newMonth.setMonth(newMonth.getMonth() + offset);
+        setLoading(true);
         setCurrentMonth(newMonth);
     };
 

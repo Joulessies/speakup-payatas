@@ -30,33 +30,36 @@ export default function AccountSettingsPage() {
     });
 
     useEffect(() => {
-        loadProfile();
+        let cancelled = false;
+        const loadProfile = async () => {
+            try {
+                const res = await fetch("/api/auth/me", { cache: "no-store" });
+                if (!res.ok) {
+                    if (!cancelled) toast.error("Failed to load profile. Please re-login.");
+                    return;
+                }
+                const data = await res.json();
+                if (cancelled) return;
+                if (data?.authenticated) {
+                    setProfile({
+                        username: data.username ?? "",
+                        email: data.username ?? "",
+                        role: data.role ?? "",
+                    });
+                } else {
+                    toast.error("Session expired. Please re-login.");
+                }
+            } catch {
+                if (!cancelled) toast.error("Failed to load profile");
+            } finally {
+                if (!cancelled) setProfileLoading(false);
+            }
+        };
+        void loadProfile();
+        return () => {
+            cancelled = true;
+        };
     }, []);
-
-    const loadProfile = async () => {
-        setProfileLoading(true);
-        try {
-            const res = await fetch("/api/auth/me", { cache: "no-store" });
-            if (!res.ok) {
-                toast.error("Failed to load profile. Please re-login.");
-                return;
-            }
-            const data = await res.json();
-            if (data?.authenticated) {
-                setProfile({
-                    username: data.username ?? "",
-                    email: data.username ?? "",
-                    role: data.role ?? "",
-                });
-            } else {
-                toast.error("Session expired. Please re-login.");
-            }
-        } catch {
-            toast.error("Failed to load profile");
-        } finally {
-            setProfileLoading(false);
-        }
-    };
 
     const handleProfileUpdate = async () => {
         toast.info("Admin and staff profiles are managed via server environment variables. Contact the system administrator to make changes.");
