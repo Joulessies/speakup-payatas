@@ -35,6 +35,35 @@ interface AnalyticsData {
     total_reports: number;
 }
 
+function ForecastTooltip({ active, payload, label, isDark }: {
+    active?: boolean;
+    payload?: { value?: number | null; dataKey?: string }[];
+    label?: string;
+    isDark: boolean;
+}) {
+    if (active && payload && payload.length) {
+        return (
+            <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
+                <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label}</p>
+                {payload.map((entry, index) => {
+                    if (entry.value === null) return null;
+                    const isForecast = entry.dataKey === "forecastCount";
+                    return (
+                        <div key={index} className="flex items-center justify-between gap-4 mt-1.5 font-medium">
+                            <span className={`flex items-center gap-1.5 ${isDark ? "text-white/80" : "text-gray-600"}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${isForecast ? "bg-rose-500" : "bg-[#e6f4ea]0"}`}></span>
+                                {isForecast ? "Forecast" : "History"}
+                            </span>
+                            <span className="font-bold">{entry.value}</span>
+                        </div>
+                    );
+                })}
+            </div>
+        );
+    }
+    return null;
+}
+
 export default function PredictiveAnalytics({ isDark }: { isDark: boolean }) {
     const [data, setData] = useState<AnalyticsData | null>(null);
     const [loading, setLoading] = useState(true);
@@ -229,30 +258,6 @@ export default function PredictiveAnalytics({ isDark }: { isDark: boolean }) {
         chartData[lastHistoryIdx].forecastCount = chartData[lastHistoryIdx].historyCount;
     }
 
-    const CustomTooltip = ({ active, payload, label }: any) => {
-        if (active && payload && payload.length) {
-            return (
-                <div className={`p-2.5 rounded-xl shadow-xl border text-xs font-sans ${isDark ? "bg-[#0a0a0f]/95 backdrop-blur-md border-white/10 text-white" : "bg-white/95 backdrop-blur-md border-gray-200 text-gray-900"}`}>
-                    <p className={`font-semibold mb-2 pb-2 border-b ${isDark ? "text-white/60 border-white/10" : "text-gray-500 border-gray-100"}`}>{label}</p>
-                    {payload.map((entry: any, index: number) => {
-                        if (entry.value === null) return null;
-                        const isForecast = entry.dataKey === "forecastCount";
-                        return (
-                            <div key={index} className="flex items-center justify-between gap-4 mt-1.5 font-medium">
-                                <span className={`flex items-center gap-1.5 ${isDark ? "text-white/80" : "text-gray-600"}`}>
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isForecast ? "bg-rose-500" : "bg-[#e6f4ea]0"}`}></span>
-                                    {isForecast ? "Forecast" : "History"}
-                                </span>
-                                <span className="font-bold">{entry.value}</span>
-                            </div>
-                        );
-                    })}
-                </div>
-            );
-        }
-        return null;
-    };
-
     return (
         <div className="space-y-6">
             {/* Main Risk Alert Header */}
@@ -318,7 +323,7 @@ export default function PredictiveAnalytics({ isDark }: { isDark: boolean }) {
                                             minTickGap={20}
                                         />
                                         <RechartsTooltip 
-                                            content={<CustomTooltip />} 
+                                            content={<ForecastTooltip isDark={isDark} />} 
                                             cursor={{ stroke: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)', strokeWidth: 1, strokeDasharray: '3 3' }} 
                                         />
                                         <Area 

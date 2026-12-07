@@ -19,6 +19,26 @@ const AdminMapInner = dynamic(() => import("@/components/admin-map-inner"), {
     loading: () => <div className="h-[350px] w-full flex items-center justify-center bg-zinc-950/20 border border-white/5 rounded-2xl animate-pulse text-xs text-white/30">Loading Hotspot Map...</div>,
 });
 
+function StaffLineTooltip({ active, payload, label, isDark }: {
+    active?: boolean;
+    payload?: { value?: number }[];
+    label?: string;
+    isDark: boolean;
+}) {
+    if (active && payload && payload.length) {
+        return (
+            <div className={`p-2 rounded-lg shadow-lg border text-xs font-sans ${isDark ? "bg-[#0a0a0f] border-white/10 text-white" : "bg-white border-gray-200 text-gray-900"}`}>
+                <p className={`font-semibold mb-1 ${isDark ? "text-white/60" : "text-gray-500"}`}>{label}</p>
+                <p className="font-bold flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    {payload[0].value} reports
+                </p>
+            </div>
+        );
+    }
+    return null;
+}
+
 function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
     if (!data || data.length < 2) return (
         <div className={`h-32 flex items-center justify-center text-xs ${isDark ? "text-white/30" : "text-gray-400"}`}>
@@ -26,26 +46,10 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
         </div>
     );
     
-    // Format dates for X-Axis
     const formattedData = data.map(d => ({
         ...d,
         formattedDate: new Date(d.date + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" })
     }));
-
-    const CustomTooltip = ({ active, payload, label }: any) => {
-        if (active && payload && payload.length) {
-            return (
-                <div className={`p-2 rounded-lg shadow-lg border text-xs font-sans ${isDark ? "bg-[#0a0a0f] border-white/10 text-white" : "bg-white border-gray-200 text-gray-900"}`}>
-                    <p className={`font-semibold mb-1 ${isDark ? "text-white/60" : "text-gray-500"}`}>{label}</p>
-                    <p className="font-bold flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        {payload[0].value} reports
-                    </p>
-                </div>
-            );
-        }
-        return null;
-    };
 
     return (
         <div className="w-full h-36 mt-2" style={{ fontFamily: "inherit", marginLeft: "-10px" }}>
@@ -66,7 +70,7 @@ function LineChart({ data, isDark }: { data: TrendPoint[]; isDark: boolean }) {
                         minTickGap={20}
                     />
                     <Tooltip 
-                        content={<CustomTooltip />} 
+                        content={<StaffLineTooltip isDark={isDark} />} 
                         cursor={{ stroke: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)', strokeWidth: 1, strokeDasharray: '3 3' }} 
                     />
                     <Area 
@@ -133,68 +137,69 @@ export default function StaffDashboard() {
     const [analyticsLoading, setAnalyticsLoading] = useState(true);
 
     useEffect(() => {
-        loadDashboardData();
-    }, []);
-
-    const loadDashboardData = async () => {
-        setLoading(true);
-        try {
-            // Fetch recent reports
-            const res = await fetch("/api/reports?limit=100");
-            const data = await res.json();
-            const reports = data.reports ?? [];
-            setReports(reports);
-
-            // Calculate stats
-            const stats: SummaryStats = {
-                total: reports.length,
-                unreviewed: reports.filter((r: ReportSummary) => r.verification_status === "unreviewed").length,
-                valid: reports.filter((r: ReportSummary) => r.verification_status === "valid").length,
-                spam: reports.filter((r: ReportSummary) => r.verification_status === "spam").length,
-                duplicate: reports.filter((r: ReportSummary) => r.verification_status === "duplicate").length,
-                byCategory: {},
-            };
-
-            reports.forEach((r: ReportSummary) => {
-                const cat = r.category || "other";
-                stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
-            });
-
-            setStats(stats);
-
-            // Fetch clusters for maps
+        let cancelled = false;
+        const loadDashboardData = async () => {
             try {
-                const clustersRes = await fetch("/api/clusters", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ window: "30d" }),
+                const res = await fetch("/api/reports?limit=100");
+                const data = await res.json();
+                const reports = data.reports ?? [];
+                if (cancelled) return;
+                setReports(reports);
+
+                const stats: SummaryStats = {
+                    total: reports.length,
+                    unreviewed: reports.filter((r: ReportSummary) => r.verification_status === "unreviewed").length,
+                    valid: reports.filter((r: ReportSummary) => r.verification_status === "valid").length,
+                    spam: reports.filter((r: ReportSummary) => r.verification_status === "spam").length,
+                    duplicate: reports.filter((r: ReportSummary) => r.verification_status === "duplicate").length,
+                    byCategory: {},
+                };
+
+                reports.forEach((r: ReportSummary) => {
+                    const cat = r.category || "other";
+                    stats.byCategory[cat] = (stats.byCategory[cat] || 0) + 1;
                 });
-                const clustersData = await clustersRes.json();
-                setClusters(clustersData.clusters ?? []);
-                setHeatPoints(clustersData.heat_points ?? []);
-                setNoisePoints(clustersData.noise_points ?? []);
-            } catch (err) {
-                console.error("Failed to load clusters for staff dashboard", err);
-            }
 
-            // Fetch analytics trend for line graphs
-            try {
-                const analyticsRes = await fetch("/api/analytics", { method: "POST" });
-                if (analyticsRes.ok) {
-                    const json = await analyticsRes.json();
-                    setAnalytics(json);
+                setStats(stats);
+
+                try {
+                    const clustersRes = await fetch("/api/clusters", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ window: "30d" }),
+                    });
+                    const clustersData = await clustersRes.json();
+                    if (!cancelled) {
+                        setClusters(clustersData.clusters ?? []);
+                        setHeatPoints(clustersData.heat_points ?? []);
+                        setNoisePoints(clustersData.noise_points ?? []);
+                    }
+                } catch (err) {
+                    console.error("Failed to load clusters for staff dashboard", err);
                 }
-            } catch (err) {
-                console.error("Failed to load analytics for staff dashboard", err);
+
+                try {
+                    const analyticsRes = await fetch("/api/analytics", { method: "POST" });
+                    if (analyticsRes.ok) {
+                        const json = await analyticsRes.json();
+                        if (!cancelled) setAnalytics(json);
+                    }
+                } catch (err) {
+                    console.error("Failed to load analytics for staff dashboard", err);
+                } finally {
+                    if (!cancelled) setAnalyticsLoading(false);
+                }
+            } catch (error) {
+                console.error("Failed to load dashboard data:", error);
             } finally {
-                setAnalyticsLoading(false);
+                if (!cancelled) setLoading(false);
             }
-        } catch (error) {
-            console.error("Failed to load dashboard data:", error);
-        } finally {
-            setLoading(false);
-        }
-    };
+        };
+        void loadDashboardData();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const selectedCluster = useMemo(() => {
         if (selectedClusterId === null) return null;
