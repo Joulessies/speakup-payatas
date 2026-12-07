@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { normalizeActionHistory } from "@/lib/server-db";
-import { cookies } from "next/headers";
-import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -20,13 +18,8 @@ function ilikeFilter(column: string, query: string) {
 
 export async function GET(request: Request) {
     try {
-        const cookieStore = await cookies();
-        const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-        const session = await verifyAuthToken(token);
-
         const { searchParams } = new URL(request.url);
         const query = (searchParams.get("q") ?? searchParams.get("hash"))?.trim();
-        const reporterHash = searchParams.get("reporter_hash")?.trim();
         
         let dbQuery = getSupabaseAdmin()
             .from("reports")

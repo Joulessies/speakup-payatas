@@ -1,6 +1,5 @@
 import { createHash } from "crypto";
-import { cookies } from "next/headers";
-import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
+import { getSessionFromCookies } from "@/lib/api-session";
 import { getUserByEmail, getUserByPhoneLast10 } from "@/lib/app-users";
 
 /** Same salt the browser uses, so a device hash and an account hash stay comparable. */
@@ -11,13 +10,13 @@ export function hashReporterKey(raw: string) {
 
 /** Stable across browsers. Reports filed while signed in use this instead of the laptop's device id. */
 export async function accountReporterHashFromSession(): Promise<string | null> {
-    const cookieStore = await cookies();
-    const session = await verifyAuthToken(cookieStore.get(AUTH_COOKIE_NAME)?.value);
+    const session = await getSessionFromCookies();
     if (!session || session.role !== "user")
         return null;
-    const user = session.username.includes("@")
-        ? await getUserByEmail(session.username)
-        : await getUserByPhoneLast10(session.username.replace(/\D/g, "").slice(-10));
+    const identifier = session.email ?? session.username;
+    const user = identifier.includes("@")
+        ? await getUserByEmail(identifier)
+        : await getUserByPhoneLast10(identifier.replace(/\D/g, "").slice(-10));
     if (!user)
         return null;
     return hashReporterKey(`account:${user.id}`);

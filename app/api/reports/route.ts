@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { rateLimit } from "@/lib/rate-limit";
 import { moderateContent } from "@/lib/moderation";
 import { classifyReport } from "@/lib/classification";
 import { predictWithHF } from "@/lib/huggingface";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { addNotification, fetchIntakeSummaries, INTAKE_DETAILS_TABLE, normalizeActionHistory } from "@/lib/server-db";
-import { getReportsListLimitCap } from "@/lib/api-session";
-import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
+import { getReportsListLimitCap, getSessionFromCookies } from "@/lib/api-session";
 import { accountReporterHashFromSession } from "@/lib/reporter-identity";
 import { getUserByEmail, getUserByPhoneLast10 } from "@/lib/app-users";
 import {
@@ -74,15 +72,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // Check if the user's logged-in account is suspended
     try {
-      const cookieStore = await cookies();
-      const token = cookieStore.get(AUTH_COOKIE_NAME)?.value;
-      const session = await verifyAuthToken(token);
+      const session = await getSessionFromCookies();
       if (session) {
-        const user = session.username.includes("@")
-          ? await getUserByEmail(session.username)
-          : await getUserByPhoneLast10(session.username.replace(/\D/g, "").slice(-10));
+        const identifier = session.email ?? session.username;
+        const user = identifier.includes("@")
+          ? await getUserByEmail(identifier)
+          : await getUserByPhoneLast10(identifier.replace(/\D/g, "").slice(-10));
 
         if (user?.suspended_until) {
           const suspendedUntil = new Date(user.suspended_until);
@@ -93,7 +89,7 @@ export async function POST(request: Request) {
           }
         }
       }
-    } catch (e) {
+    } catch {
       // Ignore session errors and proceed with anonymous submit
     }
 
