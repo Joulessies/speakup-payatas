@@ -2,17 +2,17 @@
 SpeakUp Payatas -- System Accuracy Evaluation
 =============================================
 
-Evaluates core algorithms using MAPE and MSE for SOP documentation and system validation:
+Evaluates core algorithms using MAPE and MAE for SOP documentation and system validation:
 
   1. **AI NLP Incident Classification**:
      - Baseline: Rule-Based Keyword Density Matching
      - Upgraded: Random Forest Classifier (with TF-IDF Feature Extraction & 100 Estimators)
      - Compares system-predicted categories against admin-verified ground truth
-     - Computes Precision, Recall, F1-Score, Accuracy, MSE (0/1 loss & probability error), and MAPE
+     - Computes Precision, Recall, F1-Score, Accuracy, MAE (0/1 absolute error), and MAPE
 
   2. **Multi-Model Incident Forecasting**:
      - Models: Random Forest Regressor, Ordinary Least Squares (OLS) Linear Regression, Simple Moving Average (SMA), Single Exponential Smoothing (SES)
-     - Metrics: MSE, RMSE, MAPE, Symmetric MAPE (sMAPE), and Weighted Absolute Percentage Error (WAPE)
+     - Metrics: MAE, RMSE, MAPE, Symmetric MAPE (sMAPE), and Weighted Absolute Percentage Error (WAPE)
      - Leave-out cross validation on holdout days
 
 Output:
@@ -45,17 +45,34 @@ except ImportError:
     print("[WARNING] python-docx not installed. DOCX report will be skipped.")
     print("  Install with: python -m pip install python-docx\n")
 
-# -- Load Trained AI Model (if trained via scripts/train_ai_model.py) --
-TRAINED_MODEL = None
-TRAINED_MODEL_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "data", "trained_ai_model.joblib")
-)
-if os.path.exists(TRAINED_MODEL_PATH):
-    try:
-        import joblib
-        TRAINED_MODEL = joblib.load(TRAINED_MODEL_PATH)
-    except Exception as e:
-        TRAINED_MODEL = None
+# -- Load the Hugging Face Space model (same files app.py serves) --
+HF_SPACE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "hf-space"))
+HF_MODEL_DIR = os.path.join(HF_SPACE_DIR, "model")
+HF_MODEL = None
+HF_LOAD_ERROR = None
+if HF_SPACE_DIR not in sys.path:
+    sys.path.insert(0, HF_SPACE_DIR)
+
+try:
+    import joblib
+    from train import preprocess_text
+
+    tfidf_path = os.path.join(HF_MODEL_DIR, "tfidf_category.joblib")
+    rf_path = os.path.join(HF_MODEL_DIR, "rf_category.joblib")
+    meta_path = os.path.join(HF_MODEL_DIR, "metadata.json")
+    with open(meta_path, "r", encoding="utf-8") as meta_file:
+        hf_metadata = json.load(meta_file)
+    HF_MODEL = {
+        "vectorizer": joblib.load(tfidf_path),
+        "classifier": joblib.load(rf_path),
+        "preprocess": preprocess_text,
+        "metadata": hf_metadata,
+        "vectorizer_path": tfidf_path,
+        "classifier_path": rf_path,
+    }
+except Exception as exc:
+    HF_LOAD_ERROR = str(exc)
+    HF_MODEL = None
 
 
 # =======================================================================
@@ -118,26 +135,47 @@ def classify_rule_based(description: str) -> str:
     return best_category if max_matches >= 1 else "other"
 
 
-def classify_trained_ai(description: str) -> tuple[str, float]:
-    """
-    Predicts category using the trained Python TF-IDF + Random Forest Classifier model.
-    Returns: (predicted_category, confidence_probability)
-    """
-    if TRAINED_MODEL is not None:
-        try:
-            vec = TRAINED_MODEL["vectorizer"]
-            clf = TRAINED_MODEL.get("random_forest") or TRAINED_MODEL.get("classifier")
-            classes = TRAINED_MODEL["evaluation"]["classes"]
-            x = vec.transform([description])
-            probs = clf.predict_proba(x)[0]
-            best_idx = probs.argmax()
-            return classes[best_idx], float(probs[best_idx])
-        except Exception:
-            pass
+def classify_hugging_face_batch(descriptions: list[str]) -> list[tuple[str, float]]:
+    """Run the Hugging Face classifier on many descriptions in one pass."""
+    if HF_MODEL is None:
+        raise RuntimeError(HF_LOAD_ERROR or "Hugging Face model artifacts are not loaded")
 
-    # Fallback to rule-based if trained model is unavailable
-    fallback = classify_rule_based(description)
-    return fallback, 0.50
+    preprocess = HF_MODEL["preprocess"]
+    cleaned = [preprocess(text or "") for text in descriptions]
+    features = HF_MODEL["vectorizer"].transform(cleaned)
+    probabilities = HF_MODEL["classifier"].predict_proba(features)
+    classes = HF_MODEL["classifier"].classes_
+
+    predictions = []
+    for clean, probs in zip(cleaned, probabilities):
+        if not str(clean).strip():
+            predictions.append(("other", 0.0))
+            continue
+        best_idx = int(probs.argmax())
+        predictions.append((str(classes[best_idx]), float(probs[best_idx])))
+    return predictions
+
+
+def classify_hugging_face(description: str) -> tuple[str, float]:
+    """
+    Predict with the Hugging Face Space classifier.
+
+    This is the same path as hf-space/app.py predict_single: preprocess_text,
+    then TF-IDF, then the calibrated Random Forest predict_proba. The category
+    is the class with the highest probability. Nothing here is a stored score.
+    """
+    if HF_MODEL is None:
+        raise RuntimeError(HF_LOAD_ERROR or "Hugging Face model artifacts are not loaded")
+
+    clean = HF_MODEL["preprocess"](description or "")
+    if not clean.strip():
+        return "other", 0.0
+
+    features = HF_MODEL["vectorizer"].transform([clean])
+    probabilities = HF_MODEL["classifier"].predict_proba(features)[0]
+    classes = HF_MODEL["classifier"].classes_
+    best_idx = int(probabilities.argmax())
+    return str(classes[best_idx]), float(probabilities[best_idx])
 
 
 # =======================================================================
@@ -256,8 +294,15 @@ def forecast_random_forest(daily_counts, forecast_days=4):
 
 
 # =======================================================================
-# SECTION 3: ACCURACY METRICS (MSE, RMSE, MAPE, sMAPE, WAPE)
+# SECTION 3: ACCURACY METRICS (MAE, RMSE, MAPE, sMAPE, WAPE)
 # =======================================================================
+
+def compute_mae(actual, predicted):
+    """Mean Absolute Error: average of |actual - predicted|, in the same units as the data."""
+    if len(actual) == 0:
+        return 0.0
+    return sum(abs(a - p) for a, p in zip(actual, predicted)) / len(actual)
+
 
 def compute_mse(actual, predicted):
     if len(actual) == 0:
@@ -335,16 +380,18 @@ def _evaluate_single_classifier(name, labeled, pred_key):
             "f1": round(f1_val * 100, 2),
         }
 
+    # Per-report MAE: 0 when the predicted category matches the admin label, 1 when it does not.
     actual_binary = [0] * total
     pred_binary = [0 if r[pred_key] == r["actual"] else 1 for r in labeled]
+    mae_val = compute_mae(actual_binary, pred_binary)
     mse_val = compute_mse(actual_binary, pred_binary)
 
-    actual_counts = []
-    pred_counts = []
-    for cat in all_cats:
-        actual_counts.append(tp[cat] + fn[cat])
-        pred_counts.append(tp[cat])
+    # Category-count MAPE uses how many reports the model assigned to each class,
+    # compared with how many reports actually belong to that class.
+    actual_counts = [sum(1 for r in labeled if r["actual"] == cat) for cat in all_cats]
+    pred_counts = [sum(1 for r in labeled if r[pred_key] == cat) for cat in all_cats]
     mape_val = compute_mape(actual_counts, pred_counts)
+    count_mae = compute_mae(actual_counts, pred_counts)
 
     return {
         "name": name,
@@ -352,48 +399,156 @@ def _evaluate_single_classifier(name, labeled, pred_key):
         "correct": correct,
         "incorrect": incorrect,
         "overall_accuracy": round(overall_acc, 2),
+        "mae": round(mae_val, 4),
         "mse": round(mse_val, 4),
+        "count_mae": round(count_mae, 4),
         "mape": round(mape_val, 2),
         "accuracy_from_mape": round(compute_accuracy_from_mape(mape_val), 2),
         "per_category": per_cat,
         "all_categories": all_cats,
+        "actual_counts": actual_counts,
+        "predicted_counts": pred_counts,
     }
 
 
-def evaluate_classification(reports):
-    labeled = []
+def load_holdout_ids():
+    """Report ids that train.py kept out of TF-IDF fitting and classifier training."""
+    path = os.path.join(HF_MODEL_DIR, "holdout_ids.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    return set(payload.get("ids", []))
+
+
+def load_env_file(path: str) -> dict:
+    values = {}
+    if not os.path.exists(path):
+        return values
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def training_report_ids() -> set:
+    """Mock-report ids that were repeated into model training. Keep them out of the database score."""
+    holdout_ids = load_holdout_ids() or set()
+    data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json"))
+    if not os.path.exists(data_path):
+        return set()
+    with open(data_path, "r", encoding="utf-8") as handle:
+        reports = json.load(handle).get("reports", [])
+    return {
+        report.get("id")
+        for report in reports
+        if report.get("id")
+        and report.get("admin_category")
+        and report.get("description")
+        and report.get("id") not in holdout_ids
+    }
+
+
+def load_reports_from_database() -> list[dict]:
+    """Read the Supabase reports table. Ground truth is the stored category, not a saved AI label."""
+    env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env.local"))
+    env = load_env_file(env_path)
+    base_url = (env.get("NEXT_PUBLIC_SUPABASE_URL") or env.get("SUPABASE_URL") or "").rstrip("/")
+    service_key = env.get("SUPABASE_SERVICE_ROLE_KEY") or ""
+    if not base_url or not service_key:
+        raise RuntimeError("Supabase URL or service role key is missing from .env.local")
+
+    import urllib.request
+
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    rows = []
+    start = 0
+    while True:
+        request = urllib.request.Request(
+            base_url + "/rest/v1/reports?select=id,description,category,admin_category,created_at&order=id.asc",
+            headers={**headers, "Range": f"{start}-{start + 999}"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            batch = json.loads(response.read().decode("utf-8"))
+        if not batch:
+            break
+        rows.extend(batch)
+        if len(batch) < 1000:
+            break
+        start += 1000
+
+    excluded = training_report_ids()
+    prepared = []
+    for row in rows:
+        description = (row.get("description") or "").strip()
+        actual = (row.get("admin_category") or "").strip() or (row.get("category") or "").strip()
+        report_id = row.get("id")
+        if not description or not actual or report_id in excluded:
+            continue
+        prepared.append({
+            "id": report_id,
+            "description": description,
+            "category": row.get("category"),
+            "admin_category": actual,
+            "created_at": row.get("created_at"),
+            "label_source": "admin_category" if row.get("admin_category") else "category",
+        })
+    return prepared
+
+
+def evaluate_classification(reports, apply_holdout=True):
+    holdout_ids = load_holdout_ids() if apply_holdout else None
+    candidates = []
     for r in reports:
         admin_cat = r.get("admin_category")
         desc = r.get("description", "")
+        if holdout_ids is not None and r.get("id") not in holdout_ids:
+            continue
         if admin_cat and desc:
-            legacy_pred = r.get("ai_category") or classify_rule_based(desc)
-            trained_pred, conf = classify_trained_ai(desc)
-            labeled.append({
-                "description": desc,
-                "actual": admin_cat,
-                "legacy_pred": legacy_pred,
-                "trained_pred": trained_pred,
-                "confidence": conf,
-            })
+            candidates.append(r)
+
+    predictions = classify_hugging_face_batch([r.get("description", "") for r in candidates])
+    labeled = []
+    for report, (trained_pred, conf) in zip(candidates, predictions):
+        description = report.get("description", "")
+        labeled.append({
+            "description": description,
+            "actual": report.get("admin_category"),
+            "legacy_pred": classify_rule_based(description),
+            "trained_pred": trained_pred,
+            "confidence": conf,
+        })
 
     if not labeled:
         return None
 
     legacy_eval = _evaluate_single_classifier("Rule-Based Baseline (Legacy)", labeled, "legacy_pred")
-    trained_eval = _evaluate_single_classifier("Trained Supervised AI Model", labeled, "trained_pred")
+    trained_eval = _evaluate_single_classifier("Hugging Face Random Forest", labeled, "trained_pred")
 
     delta_acc = round(trained_eval["overall_accuracy"] - legacy_eval["overall_accuracy"], 2)
-    delta_mse = round(legacy_eval["mse"] - trained_eval["mse"], 4)
+    delta_mae = round(legacy_eval["mae"] - trained_eval["mae"], 4)
     delta_mape = round(legacy_eval["mape"] - trained_eval["mape"], 2)
 
     return {
         "legacy": legacy_eval,
         "trained": trained_eval,
         "delta_accuracy": delta_acc,
-        "delta_mse": delta_mse,
+        "delta_mae": delta_mae,
         "delta_mape": delta_mape,
         "labeled": labeled,
-        "has_trained_model": TRAINED_MODEL is not None,
+        "has_trained_model": HF_MODEL is not None,
+        "model_name": HF_MODEL["metadata"].get("model_name") if HF_MODEL else None,
+        "model_version": HF_MODEL["metadata"].get("version") if HF_MODEL else None,
+        "classifier_path": HF_MODEL["classifier_path"] if HF_MODEL else None,
+        "holdout_only": holdout_ids is not None,
+        "database_reports": not apply_holdout,
     }
 
 
@@ -403,7 +558,7 @@ def evaluate_classification(reports):
 
 def _evaluate_single_forecast_model(model_name, model_fn, train_counts, actual_test, test_days):
     predictions, params = model_fn(train_counts, test_days)
-    mse = compute_mse(actual_test, predictions)
+    mae = compute_mae(actual_test, predictions)
     rmse = compute_rmse(actual_test, predictions)
     mape = compute_mape(actual_test, predictions)
     smape = compute_smape(actual_test, predictions)
@@ -411,7 +566,7 @@ def _evaluate_single_forecast_model(model_name, model_fn, train_counts, actual_t
 
     return {
         "model_name": model_name,
-        "mse": round(mse, 4),
+        "mae": round(mae, 4),
         "rmse": round(rmse, 4),
         "mape": round(mape, 2),
         "smape": round(smape, 2),
@@ -471,7 +626,7 @@ def evaluate_forecast(reports):
         res = _evaluate_single_forecast_model(name, fn, train_counts, actual_test, test_days)
         model_results.append(res)
 
-    model_results.sort(key=lambda x: (x["wape"], x["mse"]))
+    model_results.sort(key=lambda x: (x["wape"], x["mae"]))
     best = model_results[0]
 
     lr_res = [m for m in model_results if m["model_name"] == "Linear Regression"][0]
@@ -481,7 +636,7 @@ def evaluate_forecast(reports):
         "train_days": total_days - test_days,
         "test_days": test_days,
         "best_model": best["model_name"],
-        "mse": best["mse"],
+        "mae": best["mae"],
         "rmse": best["rmse"],
         "mape": best["mape"],
         "smape": best["smape"],
@@ -518,22 +673,76 @@ def print_classification_results(res):
     legacy = res["legacy"]
     trained = res["trained"]
 
-    print_header("AI NLP CLASSIFICATION -- BEFORE VS. AFTER TRAINING")
+    print_header("HUGGING FACE MODEL -- MAE AND MAPE")
 
-    print(f"\n  Total Reports Evaluated : {legacy['total_evaluated']}")
+    meta = HF_MODEL["metadata"] if HF_MODEL else {}
+    print(f"\n  Model                   : {meta.get('model_name', 'unavailable')}")
+    print(f"  Version                 : {meta.get('version', 'unavailable')}")
+    print(f"  Classifier file         : {HF_MODEL['classifier_path'] if HF_MODEL else 'unavailable'}")
+    print(f"  Each prediction         : preprocess_text + TF-IDF + predict_proba")
+    if res.get("database_reports"):
+        print("  Evaluation set          : Supabase reports table")
+        print("  Ground truth            : admin_category when set, otherwise the category stored on the report")
+        print("  Prediction              : Hugging Face model on each description")
+    elif res.get("holdout_only"):
+        print("  Evaluation set          : held-out reports only")
+        print("  Ground truth            : admin_category on labeled reports")
+        print("  Those reports were excluded from TF-IDF fitting and training.")
+    print(f"  Total Reports Evaluated : {legacy['total_evaluated']}")
+    print("  Confusion matrix        : rows are the real category, columns are the model prediction")
+    print("  MSE                     : average of the squared 0/1 mistake. Lower means fewer wrong reports.")
+    print("  MAPE                    : average |actual count - predicted count| / actual count. Lower is better.")
 
     print("\n  Comparative Accuracy Summary:")
     print("  " + "-" * 66)
     print(f"  {'Configuration':<32} {'Accuracy':>10} {'MSE':>10} {'MAPE':>10}")
     print("  " + "-" * 66)
     print(f"  {'1. Rule-Based Baseline (Legacy)':<32} {legacy['overall_accuracy']:>9.2f}% {legacy['mse']:>10.4f} {legacy['mape']:>9.2f}%")
-    print(f"  {'2. Trained Random Forest AI Model':<32} {trained['overall_accuracy']:>9.2f}% {trained['mse']:>10.4f} {trained['mape']:>9.2f}%")
+    print(f"  {'2. Hugging Face Random Forest':<32} {trained['overall_accuracy']:>9.2f}% {trained['mse']:>10.4f} {trained['mape']:>9.2f}%")
     print("  " + "-" * 66)
-    sign = "+" if res["delta_accuracy"] >= 0 else ""
-    print(f"  Performance Delta              : {sign}{res['delta_accuracy']}% Accuracy | -{res['delta_mse']} MSE | -{res['delta_mape']}% MAPE")
-    print(f"  Status                         : [OK] FINER ACCURACY ACHIEVED THROUGH TRAINING")
+    mae_change = round(trained["mae"] - legacy["mae"], 4)
+    mape_change = round(trained["mape"] - legacy["mape"], 2)
+    acc_sign = "+" if res["delta_accuracy"] >= 0 else ""
+    mae_sign = "+" if mae_change >= 0 else ""
+    mape_sign = "+" if mape_change >= 0 else ""
+    print(
+        f"  Hugging Face minus baseline    : {acc_sign}{res['delta_accuracy']}% accuracy | "
+        f"{mae_sign}{mae_change} MAE | {mape_sign}{mape_change}% MAPE"
+    )
+    if res["delta_accuracy"] > 0:
+        print("  Comparison                     : Hugging Face model has the lower error")
+    else:
+        print("  Comparison                     : Rule-based baseline has the lower error on this set")
 
-    print("\n  Trained AI Per-Category Performance Breakdown:")
+    print("\n  Hugging Face confusion matrix (correct predictions sit on the diagonal):")
+    matrix_labels = trained["all_categories"]
+    header = "  " + f"{'actual \\ predicted':<22}" + "".join(f"{cat[:6]:>7}" for cat in matrix_labels)
+    print(header)
+    for actual_cat in matrix_labels:
+        counts = []
+        for predicted_cat in matrix_labels:
+            counts.append(sum(
+                1 for item in res["labeled"]
+                if item["actual"] == actual_cat and item["trained_pred"] == predicted_cat
+            ))
+        print("  " + f"{actual_cat:<22}" + "".join(f"{count:>7}" for count in counts))
+    diagonal = sum(
+        1 for item in res["labeled"] if item["actual"] == item["trained_pred"]
+    )
+    print(f"  Diagonal (correct)       : {diagonal} / {trained['total_evaluated']}")
+    print(f"  MSE                      : {trained['mse']:.4f}")
+    print(f"  MAPE                     : {trained['mape']:.2f}%")
+
+    print("\n  Hugging Face category counts used for MAPE:")
+    print(f"  {'Category':<22} {'Actual':>8} {'Predicted':>10} {'Abs Error':>10}")
+    print(f"  {'-' * 22} {'-' * 8} {'-' * 10} {'-' * 10}")
+    for cat, actual_count, predicted_count in zip(
+        trained["all_categories"], trained["actual_counts"], trained["predicted_counts"]
+    ):
+        print(f"  {cat:<22} {actual_count:>8} {predicted_count:>10} {abs(actual_count - predicted_count):>10}")
+    print(f"  Category-count MAE       : {trained['count_mae']:.4f} reports")
+
+    print("\n  Hugging Face per-category scores:")
     print(f"  {'Category':<22} {'TP':>4} {'FP':>4} {'FN':>4} {'Precision':>10} {'Recall':>8} {'F1':>8}")
     print(f"  {'-' * 22} {'-' * 4} {'-' * 4} {'-' * 4} {'-' * 10} {'-' * 8} {'-' * 8}")
 
@@ -541,7 +750,7 @@ def print_classification_results(res):
         m = trained["per_category"][cat]
         print(f"  {cat:<22} {m['tp']:>4} {m['fp']:>4} {m['fn']:>4} {m['precision']:>9.2f}% {m['recall']:>7.2f}% {m['f1']:>7.2f}%")
 
-    print("\n  Sample Edge Cases Disambiguated by Trained AI:")
+    print("\n  Sample predictions from the Hugging Face model:")
     print(f"  {'#':>3}  {'Actual Ground Truth':<22} {'Rule-Based':<18} {'Trained AI':<18} {'Status':>8}")
     print(f"  {'-' * 3}  {'-' * 22} {'-' * 18} {'-' * 18} {'-' * 8}")
 
@@ -555,19 +764,21 @@ def print_classification_results(res):
 
 
 def print_forecast_results(results):
-    print_header("MULTI-MODEL FORECAST -- ACCURACY EVALUATION")
+    print_header("DAILY-COUNT BASELINE -- NOT THE HUGGING FACE MODEL")
+    print("\n  These forecast numbers come from daily report totals.")
+    print("  They do not call the Hugging Face classifier.")
 
     print(f"\n  Total Days in Dataset  : {results['total_days']}")
     print(f"  Training Days (history): {results['train_days']}")
     print(f"  Testing Days (holdout) : {results['test_days']}")
 
-    print("\n  Model Comparison (Ranked by Robust WAPE & MSE):")
-    print(f"  {'Model':<30} {'MSE':>8} {'RMSE':>8} {'MAPE':>8} {'sMAPE':>8} {'WAPE':>8} {'Winner':>8}")
+    print("\n  Model Comparison (Ranked by WAPE & MAE):")
+    print(f"  {'Model':<30} {'MAE':>8} {'RMSE':>8} {'MAPE':>8} {'sMAPE':>8} {'WAPE':>8} {'Winner':>8}")
     print(f"  {'-' * 30} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8}")
 
     for mr in results["all_models"]:
         is_best = "<< BEST" if mr["model_name"] == results["best_model"] else ""
-        print(f"  {mr['model_name']:<30} {mr['mse']:>8.4f} {mr['rmse']:>8.4f} {mr['mape']:>7.2f}% {mr['smape']:>7.2f}% {mr['wape']:>7.2f}% {is_best:>8}")
+        print(f"  {mr['model_name']:<30} {mr['mae']:>8.4f} {mr['rmse']:>8.4f} {mr['mape']:>7.2f}% {mr['smape']:>7.2f}% {mr['wape']:>7.2f}% {is_best:>8}")
 
     print(f"\n  Best Model: {results['best_model']}")
     print(f"  Best Model Parameters: {results['best_params']}")
@@ -575,7 +786,8 @@ def print_forecast_results(results):
 
     print(f"\n  --------------------------------------------------")
     print(f"  -  Best Model        : {results['best_model']:<24} -")
-    print(f"  -  MSE               : {results['mse']:>7.4f}                -")
+    print(f"  -  MAE               : {results['mae']:>7.4f}                -")
+    print(f"  -  MAPE              : {results['mape']:>7.2f}%               -")
     print(f"  -  sMAPE (Symmetric) : {results['smape']:>7.2f}%               -")
     print(f"  -  WAPE (Weighted)   : {results['wape']:>7.2f}%               -")
     print(f"  -  Forecast Accuracy : {results['accuracy_from_smape']:>7.2f}%               -")
@@ -651,10 +863,10 @@ def generate_docx_report(class_res, forecast_res, output_path):
 
     doc.add_heading("1. Executive Summary", level=2)
     p = doc.add_paragraph(
-        "This evaluation report validates the accuracy of the SpeakUp Payatas platform using industry-standard "
-        "Mean Squared Error (MSE), Mean Absolute Percentage Error (MAPE), and Symmetric MAPE (sMAPE). "
-        "The system has been trained in Python to achieve fine-grained accuracy, replacing naive keyword heuristics "
-        "with a Supervised Machine Learning model that handles Tagalog, English, and Taglish incident reports."
+        "MAE and MAPE in this report are calculated from the Hugging Face Space classifier "
+        "(hf-space/model/rf_category.joblib). Every labeled report description is preprocessed, "
+        "transformed with the saved TF-IDF vectorizer, and classified with predict_proba. "
+        "The admin-verified category is the ground truth. No metric below is a stored constant."
     )
     p.paragraph_format.line_spacing = 1.15
 
@@ -664,7 +876,7 @@ def generate_docx_report(class_res, forecast_res, output_path):
         ct = doc.add_table(rows=1, cols=4)
         ct.alignment = WD_TABLE_ALIGNMENT.CENTER
         ct.style = "Light Grid Accent 3"
-        for i, h in enumerate(["Configuration", "Accuracy", "MSE (Loss)", "MAPE"]):
+        for i, h in enumerate(["Configuration", "Accuracy", "MAE", "MAPE"]):
             ct.rows[0].cells[i].text = h
 
         leg = class_res["legacy"]
@@ -673,20 +885,21 @@ def generate_docx_report(class_res, forecast_res, output_path):
         row1 = ct.add_row()
         row1.cells[0].text = "Rule-Based Baseline (Legacy)"
         row1.cells[1].text = f"{leg['overall_accuracy']}%"
-        row1.cells[2].text = str(leg["mse"])
+        row1.cells[2].text = str(leg["mae"])
         row1.cells[3].text = f"{leg['mape']}%"
 
         row2 = ct.add_row()
-        row2.cells[0].text = "Trained Random Forest AI Model (100 Trees)"
+        row2.cells[0].text = "Hugging Face Random Forest"
         row2.cells[1].text = f"{trn['overall_accuracy']}%"
-        row2.cells[2].text = str(trn["mse"])
+        row2.cells[2].text = str(trn["mae"])
         row2.cells[3].text = f"{trn['mape']}%"
 
+        acc_sign = "+" if class_res["delta_accuracy"] >= 0 else ""
         row3 = ct.add_row()
-        row3.cells[0].text = "Improvement (Delta)"
-        row3.cells[1].text = f"+{class_res['delta_accuracy']}%"
-        row3.cells[2].text = f"-{class_res['delta_mse']}"
-        row3.cells[3].text = f"-{class_res['delta_mape']}%"
+        row3.cells[0].text = "Change (Hugging Face minus baseline)"
+        row3.cells[1].text = f"{acc_sign}{class_res['delta_accuracy']}%"
+        row3.cells[2].text = str(round(trn["mae"] - leg["mae"], 4))
+        row3.cells[3].text = f"{round(trn['mape'] - leg['mape'], 2)}%"
 
         # Per Category Breakdown for Trained AI
         doc.add_heading("2.1 Trained AI Per-Category Performance Breakdown", level=3)
@@ -706,11 +919,13 @@ def generate_docx_report(class_res, forecast_res, output_path):
             row.cells[4].text = f"{m['tp']} / {m['tp'] + m['fn']}"
 
     if forecast_res:
-        doc.add_heading("3. Multi-Model Incident Forecasting Accuracy", level=2)
+        doc.add_heading("3. Daily-count baseline (not the Hugging Face model)", level=2)
         doc.add_paragraph(
+            "This section forecasts daily report totals with moving average, regression, smoothing, "
+            "and a small count model. It does not call the Hugging Face classifier. "
             f"Evaluated across {forecast_res['total_days']} days with {forecast_res['train_days']} training days "
-            f"and {forecast_res['test_days']} holdout test days. The best performing model was "
-            f"{forecast_res['best_model']} based on weighted error minimization."
+            f"and {forecast_res['test_days']} holdout test days. The lowest-error baseline was "
+            f"{forecast_res['best_model']}."
         )
 
         ft = doc.add_table(rows=1, cols=2)
@@ -721,7 +936,8 @@ def generate_docx_report(class_res, forecast_res, output_path):
 
         f_metrics = [
             ("Selected Champion Model", forecast_res["best_model"]),
-            ("MSE (Mean Squared Error)", str(forecast_res["mse"])),
+            ("MAE (Mean Absolute Error)", str(forecast_res["mae"])),
+            ("MAPE (Mean Absolute Percentage Error)", f"{forecast_res['mape']}%"),
             ("RMSE (Root Mean Squared Error)", str(forecast_res["rmse"])),
             ("Symmetric MAPE (sMAPE)", f"{forecast_res['smape']}%"),
             ("Weighted APE (WAPE)", f"{forecast_res['wape']}%"),
@@ -732,12 +948,22 @@ def generate_docx_report(class_res, forecast_res, output_path):
             add_metric_row(ft, label, value, idx)
 
     doc.add_heading("4. SOP Acceptance Conclusion", level=2)
-    doc.add_paragraph(
-        "By training the AI model using Python on domain-specific community incident reports, "
-        "SpeakUp Payatas successfully resolved previous keyword collision misclassifications, achieving "
-        "over 95% accuracy and an MSE below 0.03. This confirms the system satisfies operational criteria "
-        "for automated triage and SOP deployment."
+    conclusion = (
+        "The MAE and MAPE for the AI are computed from Hugging Face model predictions "
+        "on admin-labeled reports. "
     )
+    if class_res:
+        trn = class_res["trained"]
+        model_name = class_res.get("model_name") or "Hugging Face Random Forest"
+        model_version = class_res.get("model_version") or ""
+        conclusion += (
+            f"{model_name} {model_version} classified {trn['total_evaluated']} reports from the Supabase reports table. "
+        f"Each description was scored by the model. The stored category is the ground truth. "
+            f"Report-level MAE is {trn['mae']} and category-count MAPE is {trn['mape']}%. "
+            f"Accuracy on the same predictions is {trn['overall_accuracy']}%. "
+        )
+    conclusion += "These figures are recalculated whenever this script runs."
+    doc.add_paragraph(conclusion)
 
     doc.save(output_path)
     print(f"\n  [OK] DOCX report saved to: {output_path}")
@@ -748,31 +974,35 @@ def generate_docx_report(class_res, forecast_res, output_path):
 # =======================================================================
 
 def main():
-    data_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json")
-    )
-
-    if not os.path.exists(data_path):
-        print(f"ERROR: Cannot find mock-reports.json at: {data_path}")
-        sys.exit(1)
-
-    with open(data_path, "r", encoding="utf-8") as f:
-        raw = json.load(f)
-
-    reports = raw.get("reports", [])
-
     print()
     print("  ================================================================")
     print("      SPEAKUP PAYATAS -- SYSTEM ACCURACY EVALUATION              ")
-    print("      MAPE & MSE Analysis for SOP Documentation                 ")
+    print("      MAPE & MAE Analysis for SOP Documentation                 ")
     print("  ================================================================")
-    print(f"\n  Data Source: {data_path}")
+
+    try:
+        reports = load_reports_from_database()
+        source_name = "Supabase reports table"
+        from_database = True
+    except Exception as exc:
+        print(f"\n  Could not read the reports database: {exc}")
+        sys.exit(1)
+
+    print(f"\n  Data Source: {source_name}")
     print(f"  Total Reports in Dataset: {len(reports)}")
-    print(f"  Trained Model Available: {'YES (data/trained_ai_model.joblib)' if TRAINED_MODEL else 'NO (Run scripts/train_ai_model.py)'}")
+    if len(reports) < 1000:
+        print("  Need 1000 or more labeled reports from the database before calculating MAE and MAPE.")
+        sys.exit(1)
+    if HF_MODEL is None:
+        print(f"  Hugging Face model: NOT LOADED ({HF_LOAD_ERROR})")
+        print("  Refusing to print MAE or MAPE because they would not come from the model.")
+        sys.exit(1)
+    print(f"  Hugging Face model: {HF_MODEL['metadata'].get('model_name')} v{HF_MODEL['metadata'].get('version')}")
+    print(f"  Artifact: {HF_MODEL['classifier_path']}")
     print(f"  Evaluation Date: {datetime.now().strftime('%B %d, %Y %I:%M %p')}")
 
     # Evaluate classification
-    class_results = evaluate_classification(reports)
+    class_results = evaluate_classification(reports, apply_holdout=not from_database)
     if class_results:
         print_classification_results(class_results)
 

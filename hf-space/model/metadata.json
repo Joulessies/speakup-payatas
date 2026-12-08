@@ -1,7 +1,7 @@
 {
   "model_name": "SpeakUp Payatas Advanced Calibrated Random Forest",
   "model_type": "Calibrated Random Forest (200 Trees) + Sublinear TF-IDF (1-3 ngrams)",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "categories": [
     "safety_concern",
     "threats_harassment",
@@ -133,11 +133,16 @@
     "inquiries": "LOW",
     "other": "LOW"
   },
-  "category_accuracy": 1.0,
-  "urgency_accuracy": 0.9982,
+  "category_accuracy": 0.9167,
+  "urgency_accuracy": 0.9444,
+  "holdout_mae": 0.0833,
+  "holdout_mape": 16.16,
+  "holdout_reports": 36,
+  "real_training_reports": 106,
   "n_trees_category": 200,
   "n_trees_urgency": 120,
-  "total_training_samples": 3630,
+  "total_training_samples": 4913,
   "calibrated": true,
-  "stop_words_count": 57
+  "stop_words_count": 57,
+  "evaluation": "25% admin-labeled holdout. Those reports were excluded from TF-IDF fitting and training."
 }

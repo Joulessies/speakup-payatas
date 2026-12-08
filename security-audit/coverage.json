@@ -1,0 +1,819 @@
+[
+  {
+    "id": "proxy.ts:proxy:edge-gating:A01",
+    "surface": "Next.js 16 proxy.ts middleware & matcher",
+    "boundary": "anonymous / resident -> staff & admin pages and /api routes",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "proxy.ts",
+      "lib/auth.ts",
+      "lib/api-session.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "proxy.ts cryptographically verifies session cookies and enforces role checks on protected routes without failing open on spoofed cookies",
+        "method": "read proxy.ts matcher and session parsing logic; traced Better Auth getSessionCookie() presence check and speakup_auth verification",
+        "result": "violated: getSessionCookie() checks cookie presence only without signature verification and skips admin/staff role gating whenever speakup_auth is absent (C01)"
+      },
+      {
+        "invariant": "proxy.ts does not import Node-only modules incompatible with Edge runtime",
+        "method": "checked imports in proxy.ts and lib/auth.ts (Web Crypto crypto.subtle)",
+        "result": "holds for runtime portability; /api/* is skipped at proxy.ts:34 so every API route is audited in dedicated API units"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-863/proxy.ts/proxy"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/login/route.ts:POST:auth-session-issuance:A07",
+    "surface": "POST /api/auth/login (email, SMS OTP, legacy username/phone)",
+    "boundary": "anonymous -> authenticated resident/staff/admin session",
+    "owasp_category": "A07:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/login/route.ts",
+      "lib/auth.ts",
+      "lib/password.ts",
+      "lib/app-users.ts",
+      "lib/vonage-sms.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Every login branch verifies a real credential (password or server-verified SMS OTP) against app_users and enforces suspension and rate limiting",
+        "method": "traced all conditional branches in POST /api/auth/login including email, mobile OTP, register, and legacy fallback",
+        "result": "violated: legacy fallback mints signed user sessions for any username or any phone + 6 digits without DB/OTP verification or suspension check (C02); zero rate limiting/lockout and unthrottled sign-in notice SMS pumping (C29)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-287/app/api/auth/login/route.ts/POST-legacy-fallback",
+      "owasp-audit/CWE-307/app/api/auth/login/route.ts/POST-rate-limit-and-sms-pumping"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/sms-otp/route.ts:POST:otp-protocol:A06",
+    "surface": "POST /api/auth/sms-otp & lib/sms-otp.ts",
+    "boundary": "anonymous -> paid SMS sending & OTP verification",
+    "owasp_category": "A06:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/sms-otp/route.ts",
+      "lib/sms-otp.ts",
+      "lib/vonage-sms.ts",
+      "sql/007_sms_otp_sessions.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "SMS OTP issuance is rate-limited across numbers/IPs, generated with a CSPRNG, and verified atomically with single-use consumption and lockout",
+        "method": "traced issueSmsOtp, verifySmsOtp, randomSixDigits, and memoryOtpSessions fallback across lib/sms-otp.ts and route handler",
+        "result": "violated: Math.random() OTP generation (C31), non-atomic SELECT/UPDATE TOCTOU and stale memoryOtpSessions resurrection (C07), and bypassable per-phone cooldown with unauthenticated SMS pumping (C30)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-338/lib/sms-otp.ts/randomSixDigits",
+      "owasp-audit/CWE-362/lib/sms-otp.ts/verifySmsOtp",
+      "owasp-audit/CWE-799/app/api/auth/sms-otp/route.ts/POST"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/forgot-password/route.ts:POST-PATCH:password-reset:A07",
+    "surface": "POST/PATCH /api/auth/forgot-password & lib/password-reset.ts",
+    "boundary": "anonymous -> any user account password reset",
+    "owasp_category": "A07:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/forgot-password/route.ts",
+      "lib/password-reset.ts",
+      "lib/sms-otp.ts",
+      "lib/brevo-email.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Password reset restricts non-resident accounts across all methods, binds OTPs to reset purpose, and avoids account/phone/email enumeration",
+        "method": "traced POST request/verify and PATCH reset branches plus shared sms_otp_sessions table usage",
+        "result": "violated: PATCH and verify omit role !== 'user' guard and accept login OTPs from shared sms_otp_sessions (C05); POST/PATCH disclose account existence, role, 6/10 phone digits, and full unmasked email (C28)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-204/app/api/auth/forgot-password/route.ts/POST",
+      "owasp-audit/CWE-640/app/api/auth/forgot-password/route.ts/PATCH"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/google/callback/route.ts:GET:oauth-account-linking:A07",
+    "surface": "GET /api/auth/google/callback & POST /api/auth/google/signup",
+    "boundary": "anonymous -> pre-account takeover via OAuth email linking, phone enumeration, and phone squatting",
+    "owasp_category": "A07:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/google/callback/route.ts",
+      "app/api/auth/google/signup/route.ts",
+      "app/api/auth/login/route.ts",
+      "lib/google-oauth.ts",
+      "lib/app-users.ts",
+      "lib/auth.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "OAuth callback does not auto-link onto unverified password accounts, and Google signup requires SMS OTP ownership proof before binding phone_e164",
+        "method": "traced registration in login/route.ts, email lookup in google/callback/route.ts, and phone binding/probing in google/signup/route.ts",
+        "result": "violated: password signup requires no email verification so Google callback auto-signs into the pre-registered row (C26); POST /api/auth/google/signup allows unthrottled phone enumeration via 409 and unverified phone squatting/pre-hijacking (C54)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-200/app/api/auth/google/signup/route.ts/POST-unverified-phone-enumeration",
+      "owasp-audit/CWE-287/app/api/auth/google/callback/route.ts/GET"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "lib/safe-next-path.ts:safeNextPath:open-redirect-and-pkce:A01",
+    "surface": "lib/safe-next-path.ts & GET /api/auth/google post-auth redirect / PKCE",
+    "boundary": "anonymous -> open redirect via ?next= or Google OAuth PKCE / email_verified bypass",
+    "owasp_category": "A01:2025",
+    "status": "covered",
+    "reviewed_paths": [
+      "lib/safe-next-path.ts",
+      "lib/google-oauth.ts",
+      "app/api/auth/google/route.ts",
+      "app/api/auth/google/callback/route.ts",
+      "app/login/page.tsx",
+      "components/google-signup-dialog.tsx",
+      "proxy.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Post-auth ?next= redirects restrict destinations strictly to same-origin paths and reject protocol-relative, backslash, and control-character bypasses",
+        "method": "traced safeNextPath() WHATWG URL parsing against //evil.com, /\\evil.com, /\\t/evil.com, /.//evil.com, and null-byte payloads across proxy.ts, google routes, and login consumers",
+        "result": "holds: safeNextPath at lib/safe-next-path.ts:6-17 requires leading '/' and validates parsed url.host === 'same-site.invalid' and !url.pathname.startsWith('//')"
+      },
+      {
+        "invariant": "Google OAuth enforces S256 PKCE code challenge/verifier and rejects unverified Google email assertions",
+        "method": "read app/api/auth/google/route.ts, lib/google-oauth.ts, and app/api/auth/google/callback/route.ts",
+        "result": "holds: random state and S256 PKCE verifier are bound to an HttpOnly SameSite=Lax cookie and verified on token exchange; callback rejects accounts lacking email_verified (signing the OAuth state cookie and using constant-time state comparison noted as hardening notes)"
+      }
+    ],
+    "finding_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/third-party-otp:POST:token-exchange:A07",
+    "surface": "POST /api/auth/firebase-phone, supabase-phone, supabase-email, email-otp-target",
+    "boundary": "anonymous -> session issuance via Firebase/Supabase OTP & email lookup",
+    "owasp_category": "A07:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/email-otp-target/route.ts",
+      "app/api/auth/supabase-email/route.ts",
+      "app/api/auth/supabase-phone/route.ts",
+      "app/api/auth/firebase-phone/route.ts",
+      "lib/supabase-otp.ts",
+      "lib/firebase-admin.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Third-party token exchange routes verify verified-email/phone claims, enforce account suspension, and do not disclose registered emails unauthenticated",
+        "method": "read all four routes and traced Supabase/Firebase token verification and app_users lookups",
+        "result": "violated: email-otp-target discloses full email for any phone (C08); supabase-email omits email_confirmed_at check pending deployed IdP config (C24); firebase-phone and supabase-phone omit suspended_until check pending deployed provider enablement (C25)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-200/app/api/auth/email-otp-target/route.ts/POST",
+      "owasp-audit/CWE-287/app/api/auth/supabase-email/route.ts/POST",
+      "owasp-audit/CWE-287/app/api/auth/third-party-otp/suspension-bypass"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/auth/account-and-session:ALL:account-mgmt:A07",
+    "surface": "GET/PATCH/DELETE /api/auth/account, GET /api/auth/me, POST /api/auth/logout, /api/auth/[...all]",
+    "boundary": "signed-in user -> cross-account modification, privilege escalation, session persistence",
+    "owasp_category": "A07:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/auth/account/route.ts",
+      "app/api/auth/me/route.ts",
+      "app/api/auth/logout/route.ts",
+      "app/api/auth/[...all]/route.ts",
+      "lib/api-session.ts",
+      "lib/better-auth.ts",
+      "node_modules/@better-auth/infra/dist/index.mjs"
+    ],
+    "checks": [
+      {
+        "invariant": "Account resolution binds strictly to verified immutable user identity, enforces DB-authoritative role checks and re-authentication on phone/email/password changes, and revokes sessions across both auth stores",
+        "method": "traced getSessionFromCookies(), resolveCurrentUser(), PATCH/DELETE /api/auth/account, POST /api/auth/logout, and mounted Better Auth plugins (admin, twoFactor, dash)",
+        "result": "violated: Better Auth user.name maps into app_users lookup enabling cross-account takeover (C04); PATCH/DELETE check session.role instead of DB row.role and omit currentPassword/OTP on phone swap (C06); logout/reset/suspension fail to revoke sessions (C27); dual-store desync leaves Better Auth rows active after /api/users deletion/demotion/suspension (C46). Installed @better-auth/infra dash() and better-auth admin()/twoFactor() guards fail closed"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-287/lib/api-session.ts/getSessionFromCookies",
+      "owasp-audit/CWE-613/app/api/auth/logout/route.ts/POST",
+      "owasp-audit/CWE-862/lib/better-auth.ts/better-auth-plugins-and-desync",
+      "owasp-audit/CWE-863/app/api/auth/account/route.ts/PATCH"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "lib/auth.ts:crypto:token-signing-and-hashing:A04",
+    "surface": "lib/auth.ts, lib/password.ts, lib/better-auth.ts, lib/reporter-identity.ts, lib/crypto.ts",
+    "boundary": "anonymous -> forged session tokens, offline reporter_hash derivation, weak password hashing, or MITM DB transport",
+    "owasp_category": "A04:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "lib/auth.ts",
+      "lib/password.ts",
+      "lib/better-auth.ts",
+      "lib/reporter-identity.ts",
+      "lib/crypto.ts",
+      "node_modules/better-auth/dist/api/routes/session.mjs"
+    ],
+    "checks": [
+      {
+        "invariant": "Session secrets and reporter-hash salts are server-only without hardcoded fallbacks, password hashing uses scrypt, and Postgres TLS verifies certificates",
+        "method": "read lib/auth.ts, lib/password.ts, lib/better-auth.ts, lib/reporter-identity.ts, lib/crypto.ts; traced better-auth@1.7.14 cookieCache verification",
+        "result": "violated: lib/better-auth.ts:71 ships hardcoded 55-char fallback secret enabling offline admin session cookie forgery via cookieCache (C03); NEXT_PUBLIC_HASH_SALT with hardcoded fallback allows offline derivation of suspended residents' reporter_hash (C44); lib/better-auth.ts:15 sets rejectUnauthorized: false pending DATABASE_URL sslmode check (C32). lib/password.ts scrypt holds; lib/auth.ts prefix-keyed SHA-256 / !== / service-role fallback closed as hardening note"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-295/lib/better-auth.ts/databasePool",
+      "owasp-audit/CWE-321/lib/reporter-identity.ts/NEXT_PUBLIC_HASH_SALT",
+      "owasp-audit/CWE-798/lib/better-auth.ts/auth-fallback-secret"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/reports/route.ts:ALL:reports-crud:A01",
+    "surface": "GET/POST/PATCH/DELETE /api/reports",
+    "boundary": "anonymous / resident -> full report dump, unauthorized moderation/deletion, anti-abuse bypass, external photo beacons",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/reports/route.ts",
+      "lib/rate-limit.ts",
+      "lib/moderation.ts",
+      "lib/reporter-identity.ts",
+      "components/verification-panel.tsx",
+      "components/image-lightbox.tsx",
+      "sql/003_verification_notes.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "GET/PATCH/DELETE enforce staff/admin authorization; POST enforces server-bound rate limiting, spam blocking, photo_url validation, and fail-closed auto-blocking",
+        "method": "traced every HTTP verb in app/api/reports/route.ts from proxy.ts:34 through DB writes, notifications, and UI sinks",
+        "result": "violated: GET/PATCH/DELETE lack authentication entirely (C09, C10, C11); POST trusts client reporter_hash bypassing rate limit/spam blocks/suspension (C33); POST & PATCH photo_url lack scheme validation (C37); auto-spam-block fails open silently on non-UUID blocked_by (C42)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-20/app/api/reports/route.ts/photo_url-unvalidated-external-url",
+      "owasp-audit/CWE-200/app/api/reports/route.ts/GET",
+      "owasp-audit/CWE-306/app/api/reports/route.ts/DELETE",
+      "owasp-audit/CWE-306/app/api/reports/route.ts/PATCH",
+      "owasp-audit/CWE-755/app/api/reports/route.ts/spam-auto-block-fail-open",
+      "owasp-audit/CWE-770/app/api/reports/route.ts/POST"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/reports/notes-and-intake-sms:ALL:staff-notes-and-sms:A01",
+    "surface": "GET/POST /api/reports/notes & POST /api/reports/intake/sms",
+    "boundary": "anonymous / staff -> internal staff notes & outbound official Barangay SMS",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/reports/notes/route.ts",
+      "app/api/reports/intake/sms/route.ts",
+      "lib/sms-provider.ts",
+      "sql/003_verification_notes.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "Internal notes require staff/admin auth; intake SMS validates receipt_id against persisted reports and rate-limits outbound messages",
+        "method": "read both route handlers and traced lib/sms-provider.ts backend resolution",
+        "result": "violated: GET/POST /api/reports/notes have zero auth and bypass internal_notes RLS (C12); POST /api/reports/intake/sms allows staff sessions to send unthrottled arbitrary receipt_id text to any PH number (C35)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-306/app/api/reports/notes/route.ts/GET-POST",
+      "owasp-audit/CWE-799/app/api/reports/intake/sms/route.ts/POST"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/reports/log/import/route.ts:POST:excel-logbook-import:A06",
+    "surface": "POST /api/reports/log/import & lib/logbook-import.ts",
+    "boundary": "staff / crafted external .xlsx -> bulk DB writes, ZIP/XML memory exhaustion, orphaned partial writes, receipt collisions",
+    "owasp_category": "A06:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/reports/log/import/route.ts",
+      "lib/logbook-import.ts",
+      "lib/api-session.ts",
+      "lib/auth.ts",
+      "lib/better-auth.ts",
+      "sql/004_full_database_upgrade.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "Excel logbook import enforces upload/sheet/row/length bounds, atomic parent/detail rollback on failure, and collision-resistant receipt IDs",
+        "method": "traced multipart upload parsing, XLSX.read() loop, receipt_id generation, and batch inserts/fallbacks in lib/logbook-import.ts",
+        "result": "violated: requireStaffSession() runs first, but handler accepts unbounded upload/sheets/rows via xlsx@0.18.5, swallows fallback detailsError without rolling back reports rows, and generates 16-bit colliding batch receipt_ids (C51; xlsx CVEs tracked in C23)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-770/app/api/reports/log/import/route.ts/POST-unbounded-import-and-partial-write"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/reports/staff-operations:ALL:staff-auth-gate:A01",
+    "surface": "GET/POST /api/reports/intake, GET/PATCH /api/reports/log, GET /api/reports/export, GET /api/reports/log/export",
+    "boundary": "anonymous / resident -> staff intake encoding, EOC logbook updates, and ExcelJS exports",
+    "owasp_category": "A01:2025",
+    "status": "covered",
+    "reviewed_paths": [
+      "app/api/reports/intake/route.ts",
+      "app/api/reports/log/route.ts",
+      "app/api/reports/export/route.ts",
+      "app/api/reports/log/export/route.ts",
+      "lib/api-session.ts",
+      "lib/auth.ts",
+      "lib/better-auth.ts",
+      "lib/reports-excel.ts",
+      "lib/logbook.ts",
+      "lib/concern-log.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "All four staff operational routes enforce requireStaffSession() before reading request inputs or querying/mutating Supabase",
+        "method": "read every exported HTTP handler and traced requireStaffSession() through lib/api-session.ts, lib/auth.ts, and lib/better-auth.ts",
+        "result": "holds: requireStaffSession() executes first on intake GET/POST, log GET/PATCH, export GET, and log/export GET, failing closed with HTTP 403 for unauthenticated or resident callers; exports send Cache-Control: no-store and ExcelJS text cells (staff-only hardening items for intake photo_url scheme, log department/length/error checks, and export limit recorded in hardening-notes.md; upstream Better Auth bugs tracked in C03/C04/C46)"
+      }
+    ],
+    "finding_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/reports/citizen-views:GET:privacy-and-idor:A01",
+    "surface": "GET /api/reports/my & GET /api/track",
+    "boundary": "anonymous / resident -> another resident's reports, confidential submissions, or reporter_hash ownership",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/reports/my/route.ts",
+      "app/api/track/route.ts",
+      "lib/reporter-identity.ts",
+      "lib/server-db.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Citizen read endpoints are side-effect free, enforce ownership on confidential reports, and never expose reporter_hash via substring oracle",
+        "method": "traced query parameters, ilikeFilter() usage, and DB UPDATE statements in both routes",
+        "result": "violated: GET /api/reports/my mutates DB ownership via UPDATE using caller-supplied reporter_hash and allows unauthenticated IDOR reads (C13); GET /api/track exposes confidential reports unauthenticated and leaks reporter_hash via ilike substring oracle (C14)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-200/app/api/track/route.ts/GET",
+      "owasp-audit/CWE-639/app/api/reports/my/route.ts/GET"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/users:ALL:admin-user-mgmt:A01",
+    "surface": "GET/POST/PATCH/DELETE /api/users & POST /api/users/suspend",
+    "boundary": "anonymous / resident / staff / revoked user -> admin user CRUD, role escalation, and dual-store account revocation",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/users/route.ts",
+      "app/api/users/suspend/route.ts",
+      "lib/api-session.ts",
+      "lib/auth.ts",
+      "lib/better-auth.ts",
+      "lib/app-users.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Admin user-management routes enforce requireAdminSession() first, protect built-in accounts, and revoke/ban accounts across all active auth stores",
+        "method": "read all handlers in app/api/users/route.ts and app/api/users/suspend/route.ts and traced app_users vs Better Auth tables",
+        "result": "partially violated: requireAdminSession() runs first and built-in admin/staff accounts are protected from deletion/role-change/suspension, but PATCH/DELETE /api/users and POST /api/users/suspend mutate only app_users without demoting/banning/revoking Better Auth user/session rows (C46)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-862/lib/better-auth.ts/better-auth-plugins-and-desync"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/spam-blocks/route.ts:ALL:spam-block-admin:A01",
+    "surface": "GET/POST/DELETE /api/spam-blocks",
+    "boundary": "anonymous / resident -> reading, creating, or deleting spam blocks",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/spam-blocks/route.ts",
+      "sql/003_verification_notes.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "Spam-block administration endpoints require staff/admin authorization",
+        "method": "read GET/POST/DELETE handlers in app/api/spam-blocks/route.ts and proxy.ts:34",
+        "result": "violated: zero authentication or role check on all three methods using service-role Supabase client (C15)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-306/app/api/spam-blocks/route.ts/GET-POST-DELETE"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/engagement:ALL:notifications-feedback-upvote:A01",
+    "surface": "/api/notifications, /api/feedback, /api/upvote",
+    "boundary": "anonymous / resident -> cross-user notifications, feedback tampering/disclosure, upvote stuffing",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/notifications/route.ts",
+      "app/api/feedback/route.ts",
+      "app/api/upvote/route.ts",
+      "app/api/users/suspend/route.ts",
+      "sql/003_verification_notes.sql",
+      "sql/004_full_database_upgrade.sql"
+    ],
+    "checks": [
+      {
+        "invariant": "Notifications, feedback reads/writes, and report confirmations enforce role/ownership authorization and prevent identity spoofing",
+        "method": "traced all HTTP handlers across notifications, feedback, and upvote routes",
+        "result": "violated: /api/notifications lacks auth on GET/POST/PATCH/DELETE and leaks staff alerts and raw app_users.id UUIDs (C16); /api/feedback GET dumps private comments unauthenticated (C17); /api/feedback POST and /api/upvote POST trust arbitrary caller reporter_hash (C18, C34)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-306/app/api/notifications/route.ts/GET-POST-PATCH-DELETE",
+      "owasp-audit/CWE-639/app/api/feedback/route.ts/POST",
+      "owasp-audit/CWE-639/app/api/upvote/route.ts/POST",
+      "owasp-audit/CWE-862/app/api/feedback/route.ts/GET"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api/analytics-and-ai:ALL:classify-clusters-analytics-summary:A01",
+    "surface": "POST /api/classify, POST /api/clusters, POST /api/analytics, GET /api/summary, GET /api/transparency",
+    "boundary": "anonymous -> confidential report/centroid leakage, metered AI proxy, global circuit-breaker & CPU/memory DoS",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/classify/route.ts",
+      "app/api/clusters/route.ts",
+      "app/api/analytics/route.ts",
+      "app/api/summary/route.ts",
+      "app/api/transparency/route.ts",
+      "lib/huggingface.ts",
+      "lib/classification.ts",
+      "lib/server-db.ts",
+      "types/index.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Public clustering/analytics/summary/transparency/AI endpoints exclude CONFIDENTIAL_CATEGORIES, bound CPU/memory/egress per request, and guard external AI credentials and local classifier parsing",
+        "method": "traced route handlers, DBSCAN clustering, transparencyCache key/eviction, predictWithHF() circuit breakers, and classifyReport() tokenization",
+        "result": "violated: POST /api/clusters exposes confidential report text and exact GPS (C19); GET /api/summary and POST /api/analytics include CONFIDENTIAL_CATEGORIES in DBSCAN exposing unrounded 50m centroids and timestamps (C48); uncached clusters/analytics/transparency enable memory/egress/CPU DoS (C39); /api/classify trips global AI circuit breakers and proxies unbounded input to HF_TOKEN (C40a); SLANG_MAP/vocabulary prototype lookups crash local classification (C40b)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-200/app/api/summary/route.ts/GET-confidential-centroids",
+      "owasp-audit/CWE-400/app/api/clusters/route.ts/POST",
+      "owasp-audit/CWE-755/app/api/classify/route.ts/POST-circuit-breaker-and-proxy",
+      "owasp-audit/CWE-755/lib/classification.ts/cleanAndNormalizeTokens",
+      "owasp-audit/CWE-862/app/api/clusters/route.ts/POST"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "sql/migrations:tables:supabase-rls-and-rpc:A01",
+    "surface": "Supabase PostgREST public schema tables, RLS policies, seed accounts, and RPC functions (sql/001-013)",
+    "boundary": "anonymous with public NEXT_PUBLIC_SUPABASE_ANON_KEY -> direct DB read/write or seeded default credentials",
+    "owasp_category": "A01:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "sql/001_create_reports.sql",
+      "sql/002_geofence_function.sql",
+      "sql/003_verification_notes.sql",
+      "sql/004_full_database_upgrade.sql",
+      "sql/005_app_users.sql",
+      "sql/006_seed_admin_staff.sql",
+      "sql/007_sms_otp_sessions.sql",
+      "sql/008_app_users_email_otp_optional_password.sql",
+      "sql/009_user_suspension.sql",
+      "sql/010_better_auth_schema.sql",
+      "sql/011_add_population_and_intake_fields.sql",
+      "sql/012_seed_demo_reports.sql",
+      "sql/013_eoc_logbook_fields.sql",
+      "lib/supabase.ts",
+      "lib/app-users.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "All PostgREST-exposed tables enable least-privilege RLS policies, SECURITY DEFINER RPCs are safe, and no weak default admin/staff passwords are shipped",
+        "method": "audited every CREATE TABLE, CREATE POLICY, ALTER TABLE, CREATE FUNCTION, and INSERT statement across all 13 actual files in sql/",
+        "result": "violated: reports and report_confirmations ship permissive USING/WITH CHECK (true) policies and feedback permits WITH CHECK (true) INSERT (C21); spam_blocks and notifications omit RLS in sql/003 pending live DB check (C20); sql/006 ships admin123/staff123 hashes pending live DB check (C22). app_users, sms_otp_sessions, internal_notes, Better Auth tables (sql/010), and report_intake_details lock out anon/authenticated; is_within_payatas RPC is read-only pure geometry; sql/012 is synthetic demo data"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-1392/sql/006_seed_admin_staff.sql/ensureSystemAccountsInDb",
+      "owasp-audit/CWE-862/sql/003_verification_notes.sql/spam_blocks-notifications-no-rls",
+      "owasp-audit/CWE-863/sql/001_create_reports.sql/reports-permissive-rls"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "next.config.ts:config:headers-csp-sw-and-client-storage:A02",
+    "surface": "next.config.ts headers/CSP/images, app/sw.ts, and shared-device browser localStorage/IndexedDB persistence",
+    "boundary": "external origin / shared barangay workstation -> deployed HTTP header drift, SW cache, and cleartext browser PII persistence",
+    "owasp_category": "A02:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "next.config.ts",
+      "app/sw.ts",
+      "components/intake-report-form.tsx",
+      "components/report-form.tsx",
+      "lib/db.ts",
+      "lib/google-oauth.ts",
+      "app/api/auth/logout/route.ts",
+      "package.json",
+      "package-lock.json"
+    ],
+    "checks": [
+      {
+        "invariant": "Production origin serves HSTS and intact security headers, uncompiled SW does not cache authenticated PII, and shared barangay browsers clear complainant PII on logout",
+        "method": "inspected next.config.ts, next@16.4.6 Turbopack build behavior, @serwist/next@9.5.7 source, localStorage/IndexedDB persistence, and logout handlers",
+        "result": "violated / pending validation: cleartext complainant intake drafts and synced resident reports persist in localStorage/IndexedDB across logouts on shared barangay PCs (C49); deployed headers and omitted HSTS on https://speakupayatas.com require live validation (C52); Serwist app/sw.ts rejected (C38) because next@16.4.6 Turbopack skips @serwist/next webpack hook"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-525/app/sw.ts/defaultCache-authenticated-api-caching",
+      "owasp-audit/CWE-693/next.config.ts/deployed-headers-and-hsts",
+      "owasp-audit/CWE-922/components/intake-report-form.tsx/shared-device-localstorage-pii"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "components/verification-panel.tsx:csv-export:formula-injection:A05",
+    "surface": "CSV exports in VerificationPanel, Staff Dashboard, and Staff Monthly Summary",
+    "boundary": "anonymous report text -> staff/admin spreadsheet formula and delimiter injection",
+    "owasp_category": "A05:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "components/verification-panel.tsx",
+      "app/staff/dashboard/page.tsx",
+      "app/staff/summary/page.tsx",
+      "app/api/reports/route.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "CSV exports neutralize leading formula characters (=, +, -, @, tab, CR) and quote all user-controlled cells per RFC 4180",
+        "method": "traced untrusted description and receipt_id from POST /api/reports through all client CSV export functions",
+        "result": "violated: all three CSV exporters emit unneutralized description and unquoted receipt_id directly into downloadable text/csv blobs (C36)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-1236/components/verification-panel.tsx/csv-formula-injection"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "components:rendering:react-xss-and-postgrest-queries:A05",
+    "surface": "React JSX rendering and Supabase PostgREST query parameterization",
+    "boundary": "untrusted report/user text -> DOM XSS, JS eval/injection, and SQL/PostgREST filter injection",
+    "owasp_category": "A05:2025",
+    "status": "covered",
+    "reviewed_paths": [
+      "components/verification-panel.tsx",
+      "components/admin-dashboard.tsx",
+      "components/transparency-board.tsx",
+      "components/concern-log.tsx",
+      "components/intake-details-card.tsx",
+      "components/image-lightbox.tsx",
+      "app/track/page.tsx",
+      "app/api/track/route.ts",
+      "app/api/reports/route.ts",
+      "lib/server-db.ts",
+      "lib/app-users.ts",
+      "package-lock.json"
+    ],
+    "checks": [
+      {
+        "invariant": "User-controlled report or profile strings never reach dangerouslySetInnerHTML, innerHTML, eval, inline JSON-LD scripts, or executable javascript: URLs",
+        "method": "grepped entire app/, components/, lib/, hooks/, types/, public/ tree for dangerouslySetInnerHTML, innerHTML, outerHTML, document.write, eval(, new Function, application/ld+json, and katex; verified React 19.2.4 sanitizeURL() in node_modules/react-dom",
+        "result": "holds: zero occurrences of dangerouslySetInnerHTML, innerHTML, outerHTML, document.write, eval(, new Function, or katex exist in source code; React 19.2.4 sanitizeURL() blocks javascript: href/src injection (external HTTPS photo_url beacon/phishing tracked separately in C37)"
+      },
+      {
+        "invariant": "Supabase database and PostgREST queries parameterize caller input and prevent PostgREST .or() clause injection",
+        "method": "audited all Supabase .from()/.rpc()/.or() calls and app/api/track/route.ts:16-19 ilikeFilter()",
+        "result": "holds against SQL/PostgREST operator injection: SDK queries are parameterized and ilikeFilter() strips PostgREST filter delimiters (backslash LIKE escape and /api/reports:246 ilike noted in hardening-notes.md; reporter_hash substring oracle tracked in C14)"
+      }
+    ],
+    "finding_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "id": "hf-space/app.py:FastAPI:ai-microservice:A06",
+    "surface": "hf-space/app.py (/api/predict, /api/batch, /api/model-info, Gradio UI) & Dockerfile",
+    "boundary": "anonymous internet caller -> unbounded batch CPU/memory DoS",
+    "owasp_category": "A06:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "hf-space/app.py",
+      "hf-space/train.py",
+      "hf-space/Dockerfile",
+      "hf-space/requirements.txt"
+    ],
+    "checks": [
+      {
+        "invariant": "FastAPI AI endpoints bound text length, batch array size, and concurrency",
+        "method": "read hf-space/app.py Pydantic schemas, route handlers, CORS middleware, and Dockerfile CMD",
+        "result": "violated: POST /api/batch and /api/predict impose no auth, rate limit, text length cap, or batch length cap on synchronous 960-tree RF inference (C41); broad CORS on stateless public API and root Dockerfile closed as hardening notes"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-770/hf-space/app.py/api_batch-unbounded-dos"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "hf-space/app.py:joblib:artifact-deserialization-integrity:A08",
+    "surface": "hf-space/app.py joblib.load(), data/trained_ai_model.joblib, data/database_reports.json, reference/payatas-speak-up-logbook.xlsx",
+    "boundary": "untrusted runtime caller -> arbitrary pickle deserialization (CWE-502) or leaked production data in committed artifacts",
+    "owasp_category": "A08:2025",
+    "status": "covered",
+    "reviewed_paths": [
+      "hf-space/app.py",
+      "hf-space/Dockerfile",
+      "hf-space/train.py",
+      "lib/classification.ts",
+      "scripts/accuracy_evaluation.py",
+      "data/database_reports.json",
+      "reference/payatas-speak-up-logbook.xlsx"
+    ],
+    "checks": [
+      {
+        "invariant": "No runtime caller can control joblib.load() file paths, upload pickle payloads, or trigger model reloads",
+        "method": "traced load_artifacts() in hf-space/app.py:34-56, Dockerfile build step, FastAPI/Gradio inputs, and all joblib.load() call sites across the repo",
+        "result": "holds (C53 rejected): MODEL_DIR is fixed relative to __file__, loaded once at startup, and overwritten during Docker build by RUN python train.py; Next.js loads pure JSON (data/trained_ai_model.json), not .joblib; reference logbook is a blank template (UAT data/database_reports.json cleanup noted in hardening-notes.md)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-502/hf-space/app.py/joblib-pickle-artifacts-and-committed-data"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "components/posthog-provider.tsx:telemetry:logging-and-privacy:A09",
+    "surface": "PostHog telemetry/session recording, lib/posthog.ts, lib/sms-provider.ts mock logging, and server security audit logging",
+    "boundary": "third-party analytics / server logs -> rendered complainant PII, query-string hashes, and blind security alerting",
+    "owasp_category": "A09:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "components/posthog-provider.tsx",
+      "lib/posthog.ts",
+      "components/concern-log.tsx",
+      "components/intake-details-card.tsx",
+      "lib/sms-provider.ts",
+      "lib/vonage-sms.ts",
+      "app/api/reports/intake/sms/route.ts",
+      "app/layout.tsx"
+    ],
+    "checks": [
+      {
+        "invariant": "Client analytics and server logs do not capture rendered complainant PII, confidential reports, query-string reporter hashes, or auth OTPs",
+        "method": "traced PostHogProvider config, DOM rendering of intake PII, all callers of lib/sms-provider.ts vs lib/vonage-sms.ts, and trackSecurityEvent callers",
+        "result": "needs validation (C47): PostHog autocapture/session_recording/URL capture leaks complainant PII and ?q= hashes if NEXT_PUBLIC_POSTHOG_KEY and Session Replay are enabled in prod; live OTP logging via lib/sms-provider.ts refuted (live OTPs use lib/vonage-sms.ts), while intake notice mock fallback logs phone/receipt_id if legacy SMS env vars are unset; dead trackSecurityEvent and absent server audit logs noted in hardening-notes.md"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-532/components/posthog-provider.tsx/session-recording-and-otp-logging"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "package-lock.json:dependencies:npm-supply-chain:A03",
+    "surface": "package.json, package-lock.json, and runtime Excel parser dependency (xlsx)",
+    "boundary": "untrusted spreadsheet upload / npm supply chain -> vulnerable runtime dependencies",
+    "owasp_category": "A03:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "package.json",
+      "package-lock.json",
+      "lib/logbook-import.ts",
+      "app/api/reports/log/import/route.ts",
+      "lib/better-auth.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "Runtime-reachable production npm dependencies contain no known high/critical unpatched vulnerabilities reachable from untrusted input",
+        "method": "ran npm audit --omit=dev --json and triaged all 53 reported advisories by direct runtime reachability; verified better-auth@1.7.14 expo() plugin absence and next@16.4.6 audit status",
+        "result": "violated: unpatched xlsx@0.18.5 (GHSA-4r6h-8v6p-xvw6 Prototype Pollution, GHSA-5pgg-2g8v-p4x9 ReDoS) parses unbounded uploaded Excel files at runtime in lib/logbook-import.ts (C23); next@16.4.6 and better-auth@1.7.14 have no active runtime advisories (expo() plugin unused); misplaced CLI/build dependencies noted in hardening-notes.md"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-1321/lib/logbook-import.ts/xlsx-vulnerable-runtime-parser"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "hf-space/requirements.txt:dependencies:python-supply-chain:A03",
+    "surface": "hf-space/requirements.txt Python packages installed in deployed HF Space container",
+    "boundary": "PyPI supply chain -> vulnerable unpinned Python/Gradio/FastAPI runtime versions in HF Space",
+    "owasp_category": "A03:2025",
+    "status": "deferred",
+    "reviewed_paths": [
+      "hf-space/requirements.txt",
+      "hf-space/Dockerfile"
+    ],
+    "checks": [],
+    "finding_fingerprints": [],
+    "unresolved": [
+      "hf-space/requirements.txt leaves all 7 packages (fastapi, uvicorn[standard], gradio, scikit-learn, joblib, numpy, pandas) unpinned with no lockfile; exact installed versions in the live Hugging Face Space require running `pip freeze` and `pip-audit` inside the deployed container."
+    ]
+  },
+  {
+    "id": "app/api:logging-and-errors:observability-and-exceptions:A10",
+    "surface": "Error handling and internal error disclosure across unauthenticated API routes",
+    "boundary": "untrusted input / transient failure -> raw Postgres/env/provider error disclosure",
+    "owasp_category": "A10:2025",
+    "status": "candidate",
+    "reviewed_paths": [
+      "app/api/reports/route.ts",
+      "app/api/feedback/route.ts",
+      "app/api/auth/forgot-password/route.ts",
+      "app/api/auth/sms-otp/route.ts",
+      "app/api/auth/firebase-phone/route.ts",
+      "lib/supabase-server.ts",
+      "lib/firebase-admin.ts",
+      "lib/brevo-email.ts",
+      "lib/vonage-sms.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "API error handlers return sanitized generic client messages without leaking Postgres schema details, env var names, or upstream provider errors",
+        "method": "traced catch blocks and Supabase/provider error responses across unauthenticated API routes",
+        "result": "violated: multiple unauthenticated routes return raw Postgres/PostgREST error.message, missing env var names, SQL migration paths, and upstream Vonage/Brevo/Firebase errors verbatim (C43; fail-open auto-block tracked in C42)"
+      }
+    ],
+    "finding_fingerprints": [
+      "owasp-audit/CWE-209/app/api/reports/route.ts/raw-internal-error-disclosure"
+    ],
+    "unresolved": []
+  },
+  {
+    "id": "app/api:ssrf:outbound-http-allowlist:A01",
+    "surface": "All server-side outbound HTTP fetch() calls and Next.js image configuration",
+    "boundary": "untrusted user input -> server-side request forgery (SSRF) against internal/metadata endpoints",
+    "owasp_category": "A01:2025",
+    "status": "covered",
+    "reviewed_paths": [
+      "lib/huggingface.ts",
+      "lib/vonage-sms.ts",
+      "lib/brevo-email.ts",
+      "lib/brevo-sms.ts",
+      "lib/semaphore.ts",
+      "lib/textbee-sms.ts",
+      "lib/textbelt-sms.ts",
+      "lib/messagebird-sms.ts",
+      "lib/google-oauth.ts",
+      "lib/supabase-server.ts",
+      "lib/supabase-otp.ts",
+      "lib/firebase-admin.ts",
+      "lib/better-auth.ts",
+      "next.config.ts"
+    ],
+    "checks": [
+      {
+        "invariant": "No server-side fetch() target host, path, or Next.js image optimizer remotePattern is controlled by untrusted caller input",
+        "method": "grepped every server-side fetch() and HTTP client call across app/api and lib/ and checked next.config.ts images config",
+        "result": "holds: every outbound server request targets a hardcoded provider API endpoint or server-side env var (HF_SPACE_URL, HF_MODEL_ID, Supabase, Firebase, Google OAuth, SMS/email gateways), and next.config.ts defines no wildcard remotePatterns"
+      }
+    ],
+    "finding_fingerprints": [],
+    "unresolved": []
+  },
+  {
+    "id": "deployed:supabase-storage-and-cicd:platform-posture:A02",
+    "surface": "Live Supabase Storage bucket policies, Vercel platform env/WAF controls, and CI/CD pipeline configuration",
+    "boundary": "external attacker -> misconfigured deployed storage buckets, missing upstream rate limits, or unverified CI/CD deployments",
+    "owasp_category": "A02:2025",
+    "status": "deferred",
+    "reviewed_paths": [
+      "next.config.ts"
+    ],
+    "checks": [],
+    "finding_fingerprints": [],
+    "unresolved": [
+      "Repository contains no .github/workflows/* CI/CD definitions, no vercel.json, and no Supabase storage bucket migration SQL; live Vercel env vars, upstream WAF rules, and Supabase Storage bucket policies exist solely in deployed infrastructure outside this repository."
+    ]
+  }
+]

@@ -592,40 +592,123 @@ def generate_samples(target_per_category: int = 160) -> tuple[list[str], list[st
 
     return texts, clean_texts, labels, urgencies
 
+
+def load_labeled_reports(data_path: str) -> list[dict]:
+    """Admin-labeled reports. These are the real evaluation distribution."""
+    with open(data_path, "r", encoding="utf-8") as handle:
+        payload = json.load(handle)
+
+    rows = []
+    for report in payload.get("reports", []):
+        category = report.get("admin_category")
+        description = (report.get("description") or "").strip()
+        report_id = report.get("id")
+        if not category or not description or not report_id:
+            continue
+        if category not in CATEGORIES:
+            continue
+        rows.append({
+            "id": report_id,
+            "text": description,
+            "category": category,
+            "urgency": CATEGORY_URGENCY_MAP.get(category, "MEDIUM"),
+        })
+    return rows
+
+
+def repeat_real_rows(real_train: list[dict], target_per_category: int = 165) -> list[dict]:
+    """Repeat each real training report so its wording is not drowned by templates."""
+    grouped: dict[str, list[dict]] = {}
+    for row in real_train:
+        grouped.setdefault(row["category"], []).append(row)
+
+    repeated = []
+    for rows in grouped.values():
+        repeats = max(2, target_per_category // len(rows))
+        for _ in range(repeats):
+            repeated.extend(rows)
+    return repeated
+
+
+def holdout_error_metrics(actual: list[str], predicted: list[str]) -> tuple[float, float]:
+    """Same MAE and MAPE definitions as scripts/accuracy_evaluation.py."""
+    mae = float(np.mean([0.0 if a == p else 1.0 for a, p in zip(actual, predicted)]))
+    categories = sorted(set(actual) | set(predicted))
+    actual_counts = [sum(a == category for a in actual) for category in categories]
+    predicted_counts = [sum(p == category for p in predicted) for category in categories]
+    valid = [(a, p) for a, p in zip(actual_counts, predicted_counts) if a != 0]
+    mape = float(np.mean([abs(a - p) / a for a, p in valid]) * 100) if valid else 0.0
+    return mae, mape
+
 # ─────────────────────────── Training Pipeline ───────────────────────────
 
 def train_and_save():
     print(f"\n{'=' * 65}")
     print("SpeakUp Payatas — Advanced Calibrated Random Forest Training")
-    print("Classes: 22 Concern Types | Target: Production-Grade Accuracy")
+    print("Classes: 22 Concern Types | Real reports held out from TF-IDF and training")
     print(f"{'=' * 65}\n")
 
-    texts, clean_texts, labels, urgencies = generate_samples(target_per_category=165)
-    total_samples = len(clean_texts)
-    print(f"Generated {total_samples} balanced training samples.")
-    print(f"Sample count per category: {total_samples // len(CATEGORIES)}\n")
+    data_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json")
+    )
+    real_rows = load_labeled_reports(data_path)
+    real_labels = [row["category"] for row in real_rows]
+    real_train, real_holdout = train_test_split(
+        real_rows,
+        test_size=0.25,
+        random_state=42,
+        stratify=real_labels,
+    )
+    print(f"Labeled reports: {len(real_rows)}")
+    print(f"Real training reports: {len(real_train)}")
+    print(f"Held-out reports (not used to fit the model): {len(real_holdout)}")
 
-    # ── 1. TF-IDF Feature Extraction ──
-    print("Fitting TF-IDF Vectorizer (Unigrams, Bigrams, Trigrams)...")
+    texts, clean_texts, labels, urgencies = generate_samples(target_per_category=165)
+    synthetic_count = len(clean_texts)
+
+    for row in repeat_real_rows(real_train, target_per_category=165):
+        clean = preprocess_text(row["text"])
+        if not clean.strip():
+            continue
+        texts.append(row["text"])
+        clean_texts.append(clean)
+        labels.append(row["category"])
+        urgencies.append(row["urgency"])
+
+    holdout_clean = []
+    holdout_labels = []
+    holdout_urgencies = []
+    holdout_ids = []
+    for row in real_holdout:
+        clean = preprocess_text(row["text"])
+        holdout_ids.append(row["id"])
+        if not clean.strip():
+            continue
+        holdout_clean.append(clean)
+        holdout_labels.append(row["category"])
+        holdout_urgencies.append(row["urgency"])
+
+    total_samples = len(clean_texts)
+    print(f"Synthetic templates: {synthetic_count}")
+    print(f"Training rows after repeating real reports: {total_samples}\n")
+
+    # ── 1. TF-IDF is fit on training text only. The holdout is transform-only. ──
+    print("Fitting TF-IDF Vectorizer on training text only...")
     vectorizer = TfidfVectorizer(
         ngram_range=(1, 3),
         max_features=12000,
         sublinear_tf=True,
         min_df=2,
-        max_df=0.65,  # Prunes words appearing in >65% of documents (stops generic noise)
+        max_df=0.65,
         stop_words=TAGALOG_STOP_WORDS,
         strip_accents="unicode",
     )
-    X = vectorizer.fit_transform(clean_texts)
+    X_train = vectorizer.fit_transform(clean_texts)
+    X_holdout = vectorizer.transform(holdout_clean)
     y_cat = np.array(labels)
     y_urg = np.array(urgencies)
 
     # ── 2. Category Classifier (200-Tree Calibrated Random Forest) ──
-    print("Splitting train/test data (85% train, 15% test)...")
-    X_train_c, X_test_c, y_train_c, y_test_c = train_test_split(
-        X, y_cat, test_size=0.15, random_state=42, stratify=y_cat
-    )
-
     print("Training 200-Tree Random Forest with CalibratedClassifierCV (Sigmoid)...")
     base_rf_cat = RandomForestClassifier(
         n_estimators=200,
@@ -636,20 +719,19 @@ def train_and_save():
         n_jobs=-1,
     )
     calibrated_rf_cat = CalibratedClassifierCV(base_rf_cat, cv=3, method="sigmoid")
-    calibrated_rf_cat.fit(X_train_c, y_train_c)
+    calibrated_rf_cat.fit(X_train, y_cat)
 
-    y_pred_c = calibrated_rf_cat.predict(X_test_c)
-    cat_accuracy = accuracy_score(y_test_c, y_pred_c)
-    print(f"\n[+] Category Test Accuracy: {cat_accuracy * 100:.2f}%\n")
-    print("Classification Report (Category):")
-    print(classification_report(y_test_c, y_pred_c, zero_division=0))
+    y_pred_c = calibrated_rf_cat.predict(X_holdout)
+    cat_accuracy = accuracy_score(holdout_labels, y_pred_c)
+    cat_mae, cat_mape = holdout_error_metrics(holdout_labels, [str(label) for label in y_pred_c])
+    print(f"\n[+] Held-out category accuracy: {cat_accuracy * 100:.2f}%")
+    print(f"[+] Held-out MAE: {cat_mae:.4f}")
+    print(f"[+] Held-out MAPE: {cat_mape:.2f}%\n")
+    print("Classification Report (held-out admin labels):")
+    print(classification_report(holdout_labels, y_pred_c, zero_division=0))
 
     # ── 3. Urgency Classifier (120-Tree Calibrated Random Forest) ──
     print("Training Urgency Classifier (120 Trees with CalibratedClassifierCV)...")
-    X_train_u, X_test_u, y_train_u, y_test_u = train_test_split(
-        X, y_urg, test_size=0.15, random_state=42, stratify=y_urg
-    )
-
     base_rf_urg = RandomForestClassifier(
         n_estimators=120,
         class_weight="balanced",
@@ -657,11 +739,11 @@ def train_and_save():
         n_jobs=-1,
     )
     calibrated_rf_urg = CalibratedClassifierCV(base_rf_urg, cv=3, method="sigmoid")
-    calibrated_rf_urg.fit(X_train_u, y_train_u)
+    calibrated_rf_urg.fit(X_train, y_urg)
 
-    y_pred_u = calibrated_rf_urg.predict(X_test_u)
-    urg_accuracy = accuracy_score(y_test_u, y_pred_u)
-    print(f"\n[+] Urgency Test Accuracy: {urg_accuracy * 100:.2f}%\n")
+    y_pred_u = calibrated_rf_urg.predict(X_holdout)
+    urg_accuracy = accuracy_score(holdout_urgencies, y_pred_u)
+    print(f"\n[+] Held-out urgency accuracy: {urg_accuracy * 100:.2f}%\n")
 
     # ── 4. Save Artifacts ──
     model_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
@@ -676,7 +758,7 @@ def train_and_save():
     metadata = {
         "model_name": "SpeakUp Payatas Advanced Calibrated Random Forest",
         "model_type": "Calibrated Random Forest (200 Trees) + Sublinear TF-IDF (1-3 ngrams)",
-        "version": "3.1.0",
+        "version": "3.2.0",
         "categories": CATEGORIES,
         "category_labels": CATEGORY_LABELS,
         "urgency_levels": URGENCY_LEVELS,
@@ -686,21 +768,37 @@ def train_and_save():
         "category_urgency_defaults": CATEGORY_URGENCY_MAP,
         "category_accuracy": round(float(cat_accuracy), 4),
         "urgency_accuracy": round(float(urg_accuracy), 4),
+        "holdout_mae": round(float(cat_mae), 4),
+        "holdout_mape": round(float(cat_mape), 2),
+        "holdout_reports": len(holdout_labels),
+        "real_training_reports": len(real_train),
         "n_trees_category": 200,
         "n_trees_urgency": 120,
         "total_training_samples": total_samples,
         "calibrated": True,
         "stop_words_count": len(TAGALOG_STOP_WORDS),
+        "evaluation": "25% admin-labeled holdout. Those reports were excluded from TF-IDF fitting and training.",
     }
+
+    holdout_path = os.path.join(model_dir, "holdout_ids.json")
+    with open(holdout_path, "w", encoding="utf-8") as holdout_file:
+        json.dump({
+            "source": "data/mock-reports.json",
+            "test_size": 0.25,
+            "random_state": 42,
+            "ids": holdout_ids,
+        }, holdout_file, indent=2)
 
     with open(os.path.join(model_dir, "metadata.json"), "w", encoding="utf-8") as f:
         json.dump(metadata, f, indent=2)
 
     print(f"\n{'=' * 65}")
     print(f"[SUCCESS] Model training complete and saved to {model_dir}/")
-    print(f"  • Category Accuracy: {cat_accuracy * 100:.2f}%")
-    print(f"  • Urgency Accuracy:  {urg_accuracy * 100:.2f}%")
-    print(f"  • Total Samples:     {total_samples}")
+    print(f"  • Held-out accuracy: {cat_accuracy * 100:.2f}%")
+    print(f"  • Held-out MAE:      {cat_mae:.4f}")
+    print(f"  • Held-out MAPE:     {cat_mape:.2f}%")
+    print(f"  • Urgency accuracy:  {urg_accuracy * 100:.2f}%")
+    print(f"  • Training rows:     {total_samples}")
     print(f"{'=' * 65}\n")
 
 
