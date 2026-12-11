@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireStaffSession } from "@/lib/api-session";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 interface NoteItem {
@@ -18,6 +19,8 @@ function configErrorResponse(err: unknown) {
 }
 
 export async function POST(request: Request) {
+    const gate = await requireStaffSession();
+    if (!gate.ok) return gate.response;
     try {
         const body = await request.json();
         const { report_id, author, author_role, content } = body as {
@@ -66,6 +69,8 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+    const gate = await requireStaffSession();
+    if (!gate.ok) return gate.response;
     try {
         const { searchParams } = new URL(request.url);
         const report_id = searchParams.get("report_id");

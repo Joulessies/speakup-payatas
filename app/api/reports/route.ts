@@ -6,7 +6,7 @@ import { classifyReport } from "@/lib/classification";
 import { predictWithHF } from "@/lib/huggingface";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { addNotification, fetchIntakeSummaries, INTAKE_DETAILS_TABLE, normalizeActionHistory } from "@/lib/server-db";
-import { getReportsListLimitCap } from "@/lib/api-session";
+import { getReportsListLimitCap, requireAdminSession, requireStaffSession } from "@/lib/api-session";
 import { AUTH_COOKIE_NAME, verifyAuthToken } from "@/lib/auth";
 import { accountReporterHashFromSession } from "@/lib/reporter-identity";
 import { getUserByEmail, getUserByPhoneLast10 } from "@/lib/app-users";
@@ -272,6 +272,8 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const gate = await requireStaffSession();
+  if (!gate.ok) return gate.response;
   try {
     const body = await request.json();
     const { report_id, status, verification_status, admin_category, note, actor, photo_url } = body as {
@@ -404,6 +406,8 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const gate = await requireAdminSession();
+  if (!gate.ok) return gate.response;
   try {
     const { searchParams } = new URL(request.url);
     const reportId = searchParams.get("id");
