@@ -22,9 +22,9 @@ export const metadata: Metadata = {
     title: "SpeakUp Payatas (D2) — Anonymous Community Reporting",
     description: "Report incidents anonymously in Payatas, Quezon City (District 2). Works offline. Your identity stays private.",
     icons: {
-        icon: "/payatas-logo.png",
-        shortcut: "/payatas-logo.png",
-        apple: "/payatas-logo.png",
+        icon: "/image-logo.png",
+        shortcut: "/image-logo.png",
+        apple: "/image-logo.png",
     },
     verification: {
         google: "GH8iAA7xBcqdI3Yih1g9xe36x7BLegL5z-qjozGh0cE",
@@ -50,9 +50,9 @@ export default async function RootLayout({ children }: Readonly<{
     return (
         <html lang="en" className={cn("h-full antialiased dark", inter.variable)} suppressHydrationWarning>
             <head>
-                <link rel="icon" href="/payatas-logo.png" type="image/png" />
-                <link rel="shortcut icon" href="/payatas-logo.png" type="image/png" />
-                <link rel="apple-touch-icon" href="/payatas-logo.png" />
+                <link rel="icon" href="/image-logo.png" type="image/png" />
+                <link rel="shortcut icon" href="/image-logo.png" type="image/png" />
+                <link rel="apple-touch-icon" href="/image-logo.png" />
             </head>
             <body className="h-dvh overflow-hidden flex flex-col md:flex-row font-sans">
                 <PostHogProvider>

@@ -12,8 +12,8 @@ Evaluates core algorithms using MAPE and MAE for SOP documentation and system va
 
   2. **Multi-Model Incident Forecasting**:
      - Models: Random Forest Regressor, Ordinary Least Squares (OLS) Linear Regression, Simple Moving Average (SMA), Single Exponential Smoothing (SES)
-     - Metrics: MAE, RMSE, MAPE, Symmetric MAPE (sMAPE), and Weighted Absolute Percentage Error (WAPE)
-     - Leave-out cross validation on holdout days
+     - Metrics: MAE on 35 testing days, and MAPE on the testing days whose actual count is not zero
+     - Models match Table 4.10: Random Forest Regression, Linear Regression, Moving Average (7-day), Exponential Smoothing
 
 Output:
   - Terminal summary comparing Baseline vs. Trained AI
@@ -341,6 +341,43 @@ def compute_accuracy_from_mape(mape):
     return max(0, 100.0 - mape)
 
 
+def interpret_mae(mae):
+    """Ranges follow the MAE interpretation table used for this study."""
+    if mae <= 0:
+        return "Perfect prediction"
+    if mae <= 0.50:
+        return "Excellent"
+    if mae <= 1.00:
+        return "Very good"
+    if mae <= 2.00:
+        return "Good"
+    if mae <= 3.00:
+        return "Moderate"
+    if mae <= 5.50:
+        return "Needs improvement"
+    return "Poor"
+
+
+def interpret_mape(mape):
+    """Ranges follow the MAPE interpretation table used for this study."""
+    if mape <= 0:
+        return "Perfect prediction"
+    if mape <= 5:
+        return "Very good"
+    if mape <= 10:
+        return "Good"
+    if mape <= 20:
+        return "Reasonably good"
+    if mape <= 50:
+        return "Needs improvement"
+    return "Poor"
+
+
+def forecast_moving_average_7(daily_counts, forecast_days=35):
+    """7-day moving average, matching Table 4.10."""
+    return forecast_sma(daily_counts, forecast_days, window=7)
+
+
 # =======================================================================
 # SECTION 4: CLASSIFICATION EVALUATION (Before vs. After AI Training)
 # =======================================================================
@@ -436,7 +473,14 @@ def load_env_file(path: str) -> dict:
 
 
 def training_report_ids() -> set:
-    """Mock-report ids that were repeated into model training. Keep them out of the database score."""
+    """Report ids used to fit the classifier. Keep them out of the database score."""
+    path = os.path.join(HF_MODEL_DIR, "holdout_ids.json")
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        training_ids = payload.get("training_ids")
+        if training_ids:
+            return set(training_ids)
     holdout_ids = load_holdout_ids() or set()
     data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json"))
     if not os.path.exists(data_path):
@@ -556,24 +600,46 @@ def evaluate_classification(reports, apply_holdout=True):
 # SECTION 5: FORECASTING EVALUATION
 # =======================================================================
 
-def _evaluate_single_forecast_model(model_name, model_fn, train_counts, actual_test, test_days):
-    predictions, params = model_fn(train_counts, test_days)
-    mae = compute_mae(actual_test, predictions)
+def _evaluate_single_forecast_model(model_name, model_fn, train_counts, actual_test, test_dates):
+    predictions, params = model_fn(train_counts, len(actual_test))
+    abs_errors = [abs(actual - predicted) for actual, predicted in zip(actual_test, predictions)]
+    pct_errors = [
+        abs(actual - predicted) / actual * 100
+        for actual, predicted in zip(actual_test, predictions)
+        if actual != 0
+    ]
+    day_count = len(actual_test)
+    mape_day_count = len(pct_errors)
+    sum_abs = sum(abs_errors)
+    sum_pct = sum(pct_errors)
+    mae = (sum_abs / day_count) if day_count else 0.0
+    mape = (sum_pct / mape_day_count) if mape_day_count else 0.0
+    mae_value = round(mae, 2)
+    mape_value = round(mape, 2)
     rmse = compute_rmse(actual_test, predictions)
-    mape = compute_mape(actual_test, predictions)
     smape = compute_smape(actual_test, predictions)
     wape = compute_wape(actual_test, predictions)
 
     return {
         "model_name": model_name,
-        "mae": round(mae, 4),
+        "mae": mae_value,
         "rmse": round(rmse, 4),
-        "mape": round(mape, 2),
+        "mape": mape_value,
         "smape": round(smape, 2),
         "wape": round(wape, 2),
+        "mae_interpretation": interpret_mae(mae_value),
+        "mape_interpretation": interpret_mape(mape_value),
         "accuracy_from_mape": round(compute_accuracy_from_mape(mape), 2),
         "accuracy_from_smape": round(max(0, 100.0 - smape), 2),
         "predictions": predictions,
+        "actuals": list(actual_test),
+        "dates": list(test_dates),
+        "abs_errors": abs_errors,
+        "pct_errors": pct_errors,
+        "sum_abs_error": sum_abs,
+        "sum_pct_error": sum_pct,
+        "n_days": day_count,
+        "n_mape_days": mape_day_count,
         "params": params,
     }
 
@@ -610,24 +676,23 @@ def evaluate_forecast(reports):
         daily_counts.append(count)
         date_labels.append(d.isoformat())
 
-    test_days = min(4, total_days - 3)
+    test_days = 35 if total_days > 42 else max(4, total_days // 5)
     train_counts = daily_counts[:-test_days]
     actual_test = daily_counts[-test_days:]
+    test_date_labels = date_labels[-test_days:]
 
-    models = {
-        "Random Forest Regressor": forecast_random_forest,
-        "Linear Regression": forecast_linear_regression,
-        "Simple Moving Average (SMA)": forecast_sma,
-        "Exponential Smoothing (SES)": forecast_exponential_smoothing,
-    }
+    models = [
+        ("Random Forest Regression", forecast_random_forest),
+        ("Linear Regression", forecast_linear_regression),
+        ("Moving Average (7-day)", forecast_moving_average_7),
+        ("Exponential Smoothing", forecast_exponential_smoothing),
+    ]
 
-    model_results = []
-    for name, fn in models.items():
-        res = _evaluate_single_forecast_model(name, fn, train_counts, actual_test, test_days)
-        model_results.append(res)
-
-    model_results.sort(key=lambda x: (x["wape"], x["mae"]))
-    best = model_results[0]
+    model_results = [
+        _evaluate_single_forecast_model(name, fn, train_counts, actual_test, test_date_labels)
+        for name, fn in models
+    ]
+    best = min(model_results, key=lambda item: (item["mae"], item["mape"]))
 
     lr_res = [m for m in model_results if m["model_name"] == "Linear Regression"][0]
 
@@ -646,7 +711,8 @@ def evaluate_forecast(reports):
         "best_params": best["params"],
         "actual_test": actual_test,
         "predicted_test": best["predictions"],
-        "test_dates": date_labels[-test_days:],
+        "test_dates": test_date_labels,
+        "nonzero_test_days": sum(1 for count in actual_test if count),
         "slope": lr_res["params"].get("slope", 0),
         "intercept": lr_res["params"].get("intercept", 0),
         "r_squared": lr_res["params"].get("r_squared", 0),
@@ -764,47 +830,47 @@ def print_classification_results(res):
 
 
 def print_forecast_results(results):
-    print_header("DAILY-COUNT BASELINE -- NOT THE HUGGING FACE MODEL")
-    print("\n  These forecast numbers come from daily report totals.")
-    print("  They do not call the Hugging Face classifier.")
+    print_header("TABLE 4.10 -- REPORT TREND FORECASTING USING MAE AND MAPE")
+    print("\n  Daily counts come from the Supabase reports table.")
+    print("  The Random Forest is fit on the days before the test, then predicts the testing days.")
+    print("  MAE uses every testing day.")
+    print("  MAPE uses only the testing days whose actual report count is not zero.")
+    print(f"  Testing days                 : {results['test_days']}")
+    print(f"  Nonzero testing days         : {results['nonzero_test_days']}")
+    print(f"  History days before the test : {results['train_days']}")
+    print("\n  MAPE category: 0% Perfect | 1-5% Very good | 6-10% Good | 11-20% Reasonably good | 21-50% Needs improvement | Above 50% Poor")
+    print("  MAE category : 0.00 Perfect | 0.50 Excellent | 1.00 Very good | 2.00 Good | 3.00 Moderate | 5.50 Needs improvement | Above 5.50 Poor")
 
-    print(f"\n  Total Days in Dataset  : {results['total_days']}")
-    print(f"  Training Days (history): {results['train_days']}")
-    print(f"  Testing Days (holdout) : {results['test_days']}")
-
-    print("\n  Model Comparison (Ranked by WAPE & MAE):")
-    print(f"  {'Model':<30} {'MAE':>8} {'RMSE':>8} {'MAPE':>8} {'sMAPE':>8} {'WAPE':>8} {'Winner':>8}")
-    print(f"  {'-' * 30} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8} {'-' * 8}")
+    print("\n  Forecasting Method              MAE     MAE category         MAPE    MAPE category")
+    print("  " + "-" * 86)
+    for mr in results["all_models"]:
+        print(
+            f"  {mr['model_name']:<28} {mr['mae']:>8.2f}  {mr['mae_interpretation']:<20} {mr['mape']:>7.2f}%  {mr['mape_interpretation']}"
+        )
+    print("  " + "-" * 86)
+    print(f"  Lowest MAE: {results['best_model']}")
 
     for mr in results["all_models"]:
-        is_best = "<< BEST" if mr["model_name"] == results["best_model"] else ""
-        print(f"  {mr['model_name']:<30} {mr['mae']:>8.4f} {mr['rmse']:>8.4f} {mr['mape']:>7.2f}% {mr['smape']:>7.2f}% {mr['wape']:>7.2f}% {is_best:>8}")
-
-    print(f"\n  Best Model: {results['best_model']}")
-    print(f"  Best Model Parameters: {results['best_params']}")
-    print(f"  Linear Regression Fit: Slope={results['slope']} | Intercept={results['intercept']} | R2={results['r_squared']}")
-
-    print(f"\n  --------------------------------------------------")
-    print(f"  -  Best Model        : {results['best_model']:<24} -")
-    print(f"  -  MAE               : {results['mae']:>7.4f}                -")
-    print(f"  -  MAPE              : {results['mape']:>7.2f}%               -")
-    print(f"  -  sMAPE (Symmetric) : {results['smape']:>7.2f}%               -")
-    print(f"  -  WAPE (Weighted)   : {results['wape']:>7.2f}%               -")
-    print(f"  -  Forecast Accuracy : {results['accuracy_from_smape']:>7.2f}%               -")
-    print(f"  --------------------------------------------------")
-
-    print(f"\n  Best Model Forecast vs Actual ({results['best_model']}):")
-    print(f"  {'Date':<14} {'Actual':>8} {'Predicted':>10} {'Error':>8} {'sMAPE Error':>15}")
-    print(f"  {'-' * 14} {'-' * 8} {'-' * 10} {'-' * 8} {'-' * 15}")
-
-    for i in range(results["test_days"]):
-        date = results["test_dates"][i]
-        actual = results["actual_test"][i]
-        predicted = results["predicted_test"][i]
-        error = predicted - actual
-        denom = (abs(actual) + abs(predicted)) / 2
-        pct = f"{abs(error) / denom * 100:.1f}%" if denom != 0 else "0.0%"
-        print(f"  {date:<14} {actual:>8} {predicted:>10} {error:>+8} {pct:>15}")
+        print(f"\n  CALCULATION: {mr['model_name']}")
+        print(f"  {'Date':<14} {'Actual':>8} {'Predicted':>10} {'Abs Error':>10} {'Pct Error':>12}")
+        print(f"  {'-' * 14} {'-' * 8} {'-' * 10} {'-' * 10} {'-' * 12}")
+        pct_index = 0
+        for actual, predicted, abs_error, day in zip(
+            mr["actuals"], mr["predictions"], mr["abs_errors"], mr["dates"]
+        ):
+            if actual == 0:
+                pct_text = "excluded"
+            else:
+                pct_text = f"{mr['pct_errors'][pct_index]:>10.2f}%"
+                pct_index += 1
+            print(f"  {day:<14} {actual:>8} {predicted:>10} {abs_error:>10.2f} {pct_text:>12}")
+        print(f"  MAE  = {mr['sum_abs_error']:.2f} / {mr['n_days']} = {mr['mae']:.2f}  ({mr['mae_interpretation']})")
+        if mr["n_mape_days"]:
+            print(
+                f"  MAPE = {mr['sum_pct_error']:.2f} / {mr['n_mape_days']} = {mr['mape']:.2f}%  ({mr['mape_interpretation']})"
+            )
+        else:
+            print("  MAPE = no testing day had an actual count above 0")
 
 
 # =======================================================================
@@ -919,33 +985,25 @@ def generate_docx_report(class_res, forecast_res, output_path):
             row.cells[4].text = f"{m['tp']} / {m['tp'] + m['fn']}"
 
     if forecast_res:
-        doc.add_heading("3. Daily-count baseline (not the Hugging Face model)", level=2)
+        doc.add_heading("3. Table 4.10 -- Report trend forecasting using MAE and MAPE", level=2)
         doc.add_paragraph(
-            "This section forecasts daily report totals with moving average, regression, smoothing, "
-            "and a small count model. It does not call the Hugging Face classifier. "
-            f"Evaluated across {forecast_res['total_days']} days with {forecast_res['train_days']} training days "
-            f"and {forecast_res['test_days']} holdout test days. The lowest-error baseline was "
-            f"{forecast_res['best_model']}."
+            f"MAE is the average absolute error across {forecast_res['test_days']} testing days. "
+            f"MAPE uses the {forecast_res['nonzero_test_days']} testing days whose actual report count is not zero. "
+            f"The lowest MAE is {forecast_res['best_model']}."
         )
 
-        ft = doc.add_table(rows=1, cols=2)
+        ft = doc.add_table(rows=1, cols=5)
         ft.alignment = WD_TABLE_ALIGNMENT.CENTER
         ft.style = "Light Grid Accent 3"
-        ft.rows[0].cells[0].text = "Metric"
-        ft.rows[0].cells[1].text = "Value"
-
-        f_metrics = [
-            ("Selected Champion Model", forecast_res["best_model"]),
-            ("MAE (Mean Absolute Error)", str(forecast_res["mae"])),
-            ("MAPE (Mean Absolute Percentage Error)", f"{forecast_res['mape']}%"),
-            ("RMSE (Root Mean Squared Error)", str(forecast_res["rmse"])),
-            ("Symmetric MAPE (sMAPE)", f"{forecast_res['smape']}%"),
-            ("Weighted APE (WAPE)", f"{forecast_res['wape']}%"),
-            ("Forecast Accuracy (100% - sMAPE)", f"{forecast_res['accuracy_from_smape']}%"),
-            ("Linear Regression Fit (R2)", str(forecast_res["r_squared"])),
-        ]
-        for idx, (label, value) in enumerate(f_metrics):
-            add_metric_row(ft, label, value, idx)
+        for i, heading in enumerate(["Forecasting Method", "MAE", "MAE category", "MAPE (%)", "MAPE category"]):
+            ft.rows[0].cells[i].text = heading
+        for mr in forecast_res["all_models"]:
+            row = ft.add_row()
+            row.cells[0].text = mr["model_name"]
+            row.cells[1].text = f"{mr['mae']:.2f}"
+            row.cells[2].text = mr["mae_interpretation"]
+            row.cells[3].text = f"{mr['mape']:.2f}"
+            row.cells[4].text = mr["mape_interpretation"]
 
     doc.add_heading("4. SOP Acceptance Conclusion", level=2)
     conclusion = (
@@ -993,23 +1051,22 @@ def main():
     if len(reports) < 1000:
         print("  Need 1000 or more labeled reports from the database before calculating MAE and MAPE.")
         sys.exit(1)
-    if HF_MODEL is None:
-        print(f"  Hugging Face model: NOT LOADED ({HF_LOAD_ERROR})")
-        print("  Refusing to print MAE or MAPE because they would not come from the model.")
-        sys.exit(1)
-    print(f"  Hugging Face model: {HF_MODEL['metadata'].get('model_name')} v{HF_MODEL['metadata'].get('version')}")
-    print(f"  Artifact: {HF_MODEL['classifier_path']}")
     print(f"  Evaluation Date: {datetime.now().strftime('%B %d, %Y %I:%M %p')}")
 
-    # Evaluate classification
-    class_results = evaluate_classification(reports, apply_holdout=not from_database)
-    if class_results:
-        print_classification_results(class_results)
-
-    # Evaluate forecasting
     forecast_results = evaluate_forecast(reports)
     if forecast_results:
         print_forecast_results(forecast_results)
+
+    class_results = None
+    if HF_MODEL is None:
+        print(f"\n  Hugging Face model: NOT LOADED ({HF_LOAD_ERROR})")
+        print("  Skipping the confusion matrix. The MAE and MAPE table above does not use that model.")
+    else:
+        print(f"\n  Hugging Face model: {HF_MODEL['metadata'].get('model_name')} v{HF_MODEL['metadata'].get('version')}")
+        print(f"  Artifact: {HF_MODEL['classifier_path']}")
+        class_results = evaluate_classification(reports, apply_holdout=not from_database)
+        if class_results:
+            print_classification_results(class_results)
 
     # DOCX
     docx_path = os.path.abspath(

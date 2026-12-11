@@ -593,26 +593,84 @@ def generate_samples(target_per_category: int = 160) -> tuple[list[str], list[st
     return texts, clean_texts, labels, urgencies
 
 
+def _load_env_file(path: str) -> dict:
+    values = {}
+    if not os.path.exists(path):
+        return values
+    with open(path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    return values
+
+
+def _labeled_row(report: dict) -> dict | None:
+    category = (report.get("admin_category") or "").strip() or (report.get("category") or "").strip()
+    description = (report.get("description") or "").strip()
+    report_id = report.get("id")
+    if not category or not description or not report_id or category not in CATEGORIES:
+        return None
+    return {
+        "id": report_id,
+        "text": description,
+        "category": category,
+        "urgency": CATEGORY_URGENCY_MAP.get(category, "MEDIUM"),
+    }
+
+
 def load_labeled_reports(data_path: str) -> list[dict]:
-    """Admin-labeled reports. These are the real evaluation distribution."""
+    """Labeled reports from a local JSON file. Used only when Supabase cannot be read."""
     with open(data_path, "r", encoding="utf-8") as handle:
         payload = json.load(handle)
-
     rows = []
     for report in payload.get("reports", []):
-        category = report.get("admin_category")
-        description = (report.get("description") or "").strip()
-        report_id = report.get("id")
-        if not category or not description or not report_id:
-            continue
-        if category not in CATEGORIES:
-            continue
-        rows.append({
-            "id": report_id,
-            "text": description,
-            "category": category,
-            "urgency": CATEGORY_URGENCY_MAP.get(category, "MEDIUM"),
-        })
+        row = _labeled_row(report)
+        if row:
+            rows.append(row)
+    return rows
+
+
+def load_labeled_reports_from_supabase() -> list[dict]:
+    """Read labeled reports from the Supabase reports table."""
+    import urllib.request
+
+    env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env.local"))
+    env = _load_env_file(env_path)
+    base_url = (env.get("NEXT_PUBLIC_SUPABASE_URL") or env.get("SUPABASE_URL") or "").rstrip("/")
+    service_key = env.get("SUPABASE_SERVICE_ROLE_KEY") or ""
+    if not base_url or not service_key:
+        raise RuntimeError("Supabase URL or service role key is missing from .env.local")
+
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+    }
+    fetched = []
+    start = 0
+    while True:
+        request = urllib.request.Request(
+            base_url + "/rest/v1/reports?select=id,description,category,admin_category&order=id.asc",
+            headers={**headers, "Range": f"{start}-{start + 999}"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            batch = json.loads(response.read().decode("utf-8"))
+        if not batch:
+            break
+        fetched.extend(batch)
+        if len(batch) < 1000:
+            break
+        start += 1000
+
+    rows = []
+    for report in fetched:
+        row = _labeled_row(report)
+        if row:
+            rows.append(row)
+    if not rows:
+        raise RuntimeError("Supabase reports table returned no labeled descriptions.")
     return rows
 
 
@@ -648,17 +706,32 @@ def train_and_save():
     print("Classes: 22 Concern Types | Real reports held out from TF-IDF and training")
     print(f"{'=' * 65}\n")
 
-    data_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json")
-    )
-    real_rows = load_labeled_reports(data_path)
-    real_labels = [row["category"] for row in real_rows]
+    from collections import Counter
+
+    data_source = "Supabase reports table"
+    try:
+        real_rows = load_labeled_reports_from_supabase()
+    except Exception as exc:
+        data_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "data", "mock-reports.json")
+        )
+        print(f"Supabase reports table was not readable ({exc}).")
+        print(f"Falling back to {data_path}")
+        real_rows = load_labeled_reports(data_path)
+        data_source = "data/mock-reports.json"
+
+    counts = Counter(row["category"] for row in real_rows)
+    eligible = [row for row in real_rows if counts[row["category"]] >= 4]
+    rare = [row for row in real_rows if counts[row["category"]] < 4]
+    real_labels = [row["category"] for row in eligible]
     real_train, real_holdout = train_test_split(
-        real_rows,
+        eligible,
         test_size=0.25,
         random_state=42,
         stratify=real_labels,
     )
+    real_train = list(real_train) + rare
+    print(f"Data source: {data_source}")
     print(f"Labeled reports: {len(real_rows)}")
     print(f"Real training reports: {len(real_train)}")
     print(f"Held-out reports (not used to fit the model): {len(real_holdout)}")
@@ -758,7 +831,8 @@ def train_and_save():
     metadata = {
         "model_name": "SpeakUp Payatas Advanced Calibrated Random Forest",
         "model_type": "Calibrated Random Forest (200 Trees) + Sublinear TF-IDF (1-3 ngrams)",
-        "version": "3.2.0",
+        "version": "3.3.0",
+        "training_source": data_source,
         "categories": CATEGORIES,
         "category_labels": CATEGORY_LABELS,
         "urgency_levels": URGENCY_LEVELS,
@@ -777,16 +851,17 @@ def train_and_save():
         "total_training_samples": total_samples,
         "calibrated": True,
         "stop_words_count": len(TAGALOG_STOP_WORDS),
-        "evaluation": "25% admin-labeled holdout. Those reports were excluded from TF-IDF fitting and training.",
+        "evaluation": "25% labeled holdout from the Supabase reports table. Those reports were excluded from TF-IDF fitting and training.",
     }
 
     holdout_path = os.path.join(model_dir, "holdout_ids.json")
     with open(holdout_path, "w", encoding="utf-8") as holdout_file:
         json.dump({
-            "source": "data/mock-reports.json",
+            "source": data_source,
             "test_size": 0.25,
             "random_state": 42,
             "ids": holdout_ids,
+            "training_ids": [row["id"] for row in real_train],
         }, holdout_file, indent=2)
 
     with open(os.path.join(model_dir, "metadata.json"), "w", encoding="utf-8") as f:
